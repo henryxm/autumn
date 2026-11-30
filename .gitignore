@@ -44,3 +44,7 @@ embedded/
 
 # RememberMe AES key (auto-generated)
 config/remember-me.key
+
+# pull 本地扫描数据（相对 scripts/pull 自动生成）
+scripts/configs/
+scripts/pull.command

@@ -1,0 +1,863 @@
+#!/usr/bin/env bash
+# pull — 通用多仓库批量拉取（Bash 3.2+ / macOS & Linux）
+#
+# 配置数据目录：与本脚本同级的相对目录 configs/
+#   （可用 --config-dir 或环境变量 GIT_PULL_WORKSPACES_HOME 覆盖）
+#   roots / projects / config
+#
+# 默认：自动扫描 + 拉取
+#   ./pull
+#   ./pull -r /path/to/workspace
+# Finder 双击 pull.command（与 pull 同一脚本；结束后自动关闭 Terminal）
+#
+# 未指定扫描根时默认扫描用户主目录（~ / $HOME）。
+# 拉取：fetch + merge；能自动合则合；冲突保留给人工/AI。
+# 退出码：0 成功；1 FAIL；2 CONFLICT；3 配置/用法错误
+
+set -euo pipefail
+
+# ---------- script / data dir（相对脚本位置）----------
+resolve_script_dir() {
+  local src="$1" link dir
+  case "$src" in
+    /*) ;;
+    *) src="$(pwd)/$src" ;;
+  esac
+  while [[ -L "$src" ]]; do
+    link="$(readlink "$src")"
+    case "$link" in
+      /*) src="$link" ;;
+      *) src="$(dirname "$src")/$link" ;;
+    esac
+  done
+  dir="$(dirname "$src")"
+  (cd "$dir" && pwd -P)
+}
+
+SCRIPT_DIR="$(resolve_script_dir "$0")"
+DATA_DIR_NAME="configs"
+# 默认：脚本旁相对目录；可用环境变量或 --config-dir 覆盖
+CONFIG_HOME="${GIT_PULL_WORKSPACES_HOME:-$SCRIPT_DIR/$DATA_DIR_NAME}"
+
+CMD=""
+DRY_RUN=0
+DO_STASH=""
+FF_ONLY=""
+MAX_DEPTH=""
+PRUNE_GONE=""
+FORCE_ROOTS=0
+CUSTOM_ROOTS=""
+SKIP_SCAN=0
+COLOR=1
+[[ -t 1 ]] || COLOR=0
+
+c_red() { if [[ "$COLOR" -eq 1 ]]; then printf '\033[31m%s\033[0m' "$*"; else printf '%s' "$*"; fi; }
+c_grn() { if [[ "$COLOR" -eq 1 ]]; then printf '\033[32m%s\033[0m' "$*"; else printf '%s' "$*"; fi; }
+c_ylw() { if [[ "$COLOR" -eq 1 ]]; then printf '\033[33m%s\033[0m' "$*"; else printf '%s' "$*"; fi; }
+c_dim() { if [[ "$COLOR" -eq 1 ]]; then printf '\033[2m%s\033[0m' "$*"; else printf '%s' "$*"; fi; }
+c_cyn() { if [[ "$COLOR" -eq 1 ]]; then printf '\033[36m%s\033[0m' "$*"; else printf '%s' "$*"; fi; }
+
+die() { echo "$(c_red "错误:") $*" >&2; exit 3; }
+
+usage() {
+  cat <<EOF
+用法（默认：自动初始化/扫描 + 拉取）:
+  $(basename "$0")                      # 扫描 roots → 更新 projects → 拉取
+  $(basename "$0") -r DIR [-r DIR...]   # 写入扫描根后，扫描并拉取
+  $(basename "$0") -n                   # dry-run
+  $(basename "$0") --stash              # 脏工作区先 stash 再拉
+
+子命令（可选）:
+  init [-r DIR...] 只初始化/扫描，不拉取
+  scan [-r DIR...] 只重扫 projects（保留注释）
+  pull [选项]      同默认（可加 --no-scan）
+  list             列出启用/禁用项目
+  roots            打印扫描根
+
+选项:
+  -n, --dry-run       不 merge（仍可能 fetch）
+  --stash             脏工作区先 stash -u
+  --ff-only           仅快进
+  --no-scan           拉取前不扫描
+  --max-depth N       扫描深度（默认 5）
+  --prune-gone        scan 时删除已消失项目行
+  --config-dir DIR    覆盖数据目录（默认：脚本旁 ${DATA_DIR_NAME}/）
+  --no-color
+  -h, --help
+
+数据目录（相对脚本）:
+  ${DATA_DIR_NAME}/roots
+  ${DATA_DIR_NAME}/projects
+  ${DATA_DIR_NAME}/config
+
+未配置扫描根时默认使用用户主目录（~）。
+可选环境变量 GIT_PULL_WORKSPACES_HOME 覆盖数据目录。
+
+退出码: 0 成功  1 FAIL  2 CONFLICT  3 用法/配置错误
+EOF
+  exit "${1:-0}"
+}
+
+expand_path() {
+  # 注意：${var#~/} 里的 ~ 会被 bash 展开成 $HOME，导致剥离失败。
+  local p="$1"
+  if [[ "$p" == "~" ]]; then
+    printf '%s' "$HOME"
+  elif [[ "$p" == "~/"* ]]; then
+    printf '%s' "$HOME/${p:2}"
+  else
+    printf '%s' "$p"
+  fi
+}
+
+# 若路径在 $HOME 下，写成 ~/... 便于移植
+portable_path() {
+  local abs="$1" home="${HOME%/}"
+  case "$abs" in
+    "$home") printf '~' ;;
+    "$home"/*) printf '~/%s' "${abs#"$home"/}" ;;
+    *) printf '%s' "$abs" ;;
+  esac
+}
+
+abspath() {
+  local p
+  p="$(expand_path "$1")"
+  if [[ -d "$p" ]]; then
+    (cd "$p" && pwd -P)
+  else
+    # 文件或不存在：尽量规范化
+    local dir base
+    dir="$(dirname "$p")"
+    base="$(basename "$p")"
+    if [[ -d "$dir" ]]; then
+      printf '%s/%s' "$(cd "$dir" && pwd -P)" "$base"
+    else
+      printf '%s' "$p"
+    fi
+  fi
+}
+
+trim() {
+  printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+# 读 config 键，空则用默认
+cfg_get() {
+  local key="$1" default="$2" f="${CONFIG_FILE:-$CONFIG_HOME/config}" line k v
+  [[ -f "$f" ]] || { printf '%s' "$default"; return; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="$(trim "${line%%#*}")"
+    [[ -z "$line" ]] && continue
+    case "$line" in
+      *=*)
+        k="$(trim "${line%%=*}")"
+        v="$(trim "${line#*=}")"
+        if [[ "$k" = "$key" ]]; then
+          printf '%s' "$v"
+          return
+        fi
+        ;;
+    esac
+  done <"$f"
+  printf '%s' "$default"
+}
+
+refresh_config_paths() {
+  ROOTS_FILE="$CONFIG_HOME/roots"
+  PROJECTS_FILE="$CONFIG_HOME/projects"
+  CONFIG_FILE="$CONFIG_HOME/config"
+}
+
+ensure_config_dir() {
+  mkdir -p "$CONFIG_HOME"
+  refresh_config_paths
+}
+
+write_default_config_if_missing() {
+  ensure_config_dir
+  if [[ ! -f "$CONFIG_FILE" ]]; then
+    cat >"$CONFIG_FILE" <<'EOF'
+# Behavior settings (key=value)
+max_depth=5
+stash=0
+ff_only=0
+prune_gone=0
+EOF
+  fi
+}
+
+write_default_roots_if_missing() {
+  ensure_config_dir
+  if [[ ! -f "$ROOTS_FILE" ]]; then
+    cat >"$ROOTS_FILE" <<'EOF'
+# Scan roots: one directory per line. Lines starting with # are ignored.
+# Default: user home directory.
+~
+EOF
+  fi
+}
+
+# ---------- parse args ----------
+# 先拆出子命令
+if [[ $# -gt 0 ]]; then
+  case "$1" in
+    init|scan|pull|list|roots|help|-h|--help)
+      if [[ "$1" = "help" || "$1" = "-h" || "$1" = "--help" ]]; then usage 0; fi
+      CMD="$1"
+      shift
+      ;;
+    *)
+      CMD="pull"
+      ;;
+  esac
+else
+  CMD="pull"
+fi
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage 0 ;;
+    -n|--dry-run) DRY_RUN=1; shift ;;
+    --stash) DO_STASH=1; shift ;;
+    --ff-only) FF_ONLY=1; shift ;;
+    --prune-gone) PRUNE_GONE=1; shift ;;
+    --no-scan) SKIP_SCAN=1; shift ;;
+    --no-color) COLOR=0; shift ;;
+    --config-dir)
+      [[ -n "${2:-}" ]] || die "缺少 --config-dir 参数"
+      CONFIG_HOME="$(abspath "$2")"
+      refresh_config_paths
+      shift 2
+      ;;
+    -r|--root)
+      [[ -n "${2:-}" ]] || die "缺少 --root 参数"
+      CUSTOM_ROOTS="${CUSTOM_ROOTS}"$'\n'"$2"
+      FORCE_ROOTS=1
+      shift 2
+      ;;
+    --max-depth)
+      [[ -n "${2:-}" ]] || die "缺少 --max-depth 参数"
+      MAX_DEPTH="$2"
+      shift 2
+      ;;
+    *)
+      die "未知参数: $1（见 --help）"
+      ;;
+  esac
+done
+
+refresh_config_paths
+
+# 延迟解析默认值（config 可能刚创建）
+resolve_runtime_opts() {
+  write_default_config_if_missing
+  write_default_roots_if_missing
+  if [[ -z "$MAX_DEPTH" ]]; then MAX_DEPTH="$(cfg_get max_depth 5)"; fi
+  if [[ -z "$DO_STASH" ]]; then DO_STASH="$(cfg_get stash 0)"; fi
+  if [[ -z "$FF_ONLY" ]]; then FF_ONLY="$(cfg_get ff_only 0)"; fi
+  if [[ -z "$PRUNE_GONE" ]]; then PRUNE_GONE="$(cfg_get prune_gone 0)"; fi
+}
+
+RESULT_FILE=""
+TMP_ROOTS=""
+TMP_DISC=""
+TMP_NEW=""
+
+# Finder 双击 *.command 时，结束后关闭 Terminal 窗口；命令行 ./pull 不关窗
+should_close_terminal() {
+  case "$0" in
+    *.command) return 0 ;;
+  esac
+  [[ "${PULL_CLOSE_TERMINAL:-0}" = "1" ]] && return 0
+  return 1
+}
+
+close_terminal_window() {
+  should_close_terminal || return 0
+  printf '\n完成，正在关闭窗口…\n'
+  sleep 1
+  /usr/bin/osascript >/dev/null 2>&1 <<'APPLESCRIPT' || true
+tell application "Terminal"
+  try
+    close front window
+  end try
+end tell
+APPLESCRIPT
+}
+
+cleanup() {
+  local ec=$?
+  rm -f "$RESULT_FILE" "$TMP_ROOTS" "$TMP_DISC" "$TMP_NEW"
+  close_terminal_window
+  return "$ec"
+}
+trap cleanup EXIT
+
+record() {
+  local detail="$3"
+  detail="$(printf '%s' "$detail" | tr '\n' ';')"
+  printf '%s|%s|%s\n' "$1" "$2" "$detail" >>"$RESULT_FILE"
+}
+
+# ---------- roots I/O ----------
+load_roots_to() {
+  # $1 = outfile；若 FORCE_ROOTS 且有 CUSTOM_ROOTS，只用来自 CLI 的
+  local out="$1" line p
+  : >"$out"
+  if [[ "$FORCE_ROOTS" -eq 1 ]]; then
+    printf '%s\n' "$CUSTOM_ROOTS" | sed '/^$/d' | while IFS= read -r line; do
+      [[ -z "$line" ]] && continue
+      p="$(abspath "$line")"
+      [[ -d "$p" ]] || die "扫描根不存在: $line"
+      printf '%s\n' "$p"
+    done >"$out"
+    return
+  fi
+  [[ -f "$ROOTS_FILE" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in \#*) continue ;; esac
+    line="$(trim "${line%%#*}")"
+    [[ -z "$line" ]] && continue
+    looks_like_path "$line" || continue
+    p="$(expand_path "$line")"
+    [[ -d "$p" ]] || continue
+    printf '%s\n' "$(abspath "$p")"
+  done <"$ROOTS_FILE" >"$out"
+}
+
+write_roots_from_cli() {
+  ensure_config_dir
+  local line p
+  {
+    echo "# Scan roots: one directory per line. Lines starting with # are ignored."
+    echo "# Written by -r / init / scan; you may edit by hand."
+    printf '%s\n' "$CUSTOM_ROOTS" | sed '/^$/d' | while IFS= read -r line; do
+      [[ -z "$line" ]] && continue
+      p="$(abspath "$line")"
+      [[ -d "$p" ]] || die "扫描根不存在: $line"
+      printf '%s\n' "$(portable_path "$p")"
+    done
+  } >"$ROOTS_FILE"
+}
+
+# ---------- discover ----------
+discover_repos() {
+  # stdin: roots one per line → stdout: abs repo paths
+  local root gitpath repo
+  while IFS= read -r root; do
+    [[ -z "$root" ]] && continue
+    find "$root" -maxdepth "$MAX_DEPTH" \
+      \( -name .git -type d -o -name .git -type f \) 2>/dev/null \
+      | while IFS= read -r gitpath; do
+          # 通用噪音目录（与具体业务无关）
+          case "$gitpath" in
+            */node_modules/*|*/Pods/*|*/DerivedData/*|*/.build/*|*/.gradle/*|*/vendor/bundle/*) continue ;;
+            */.cache/*|*/.npm/*|*/.cargo/*|*/.rustup/*|*/.local/share/*) continue ;;
+            */Library/*|*/.Trash/*|*/Trash/*|*/AppData/*|*/Applications/*) continue ;;
+          esac
+          repo="$(dirname "$gitpath")"
+          if git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            abspath "$repo"
+          fi
+        done
+  done | sort -u
+}
+
+# ---------- projects file ----------
+# 是否像路径（~/... 或 /...）。注意：case 里裸 ~ 会被 bash 展开，必须加引号。
+looks_like_path() {
+  case "$1" in
+    "~"|"~/"*|/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 解析 projects：输出 enabled 绝对路径到 $1，disabled 到 $2（可选）
+parse_projects() {
+  local en_out="$1" dis_out="${2:-}"
+  local line raw p enabled
+  : >"$en_out"
+  [[ -n "$dis_out" ]] && : >"$dis_out"
+  [[ -f "$PROJECTS_FILE" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    raw="$(trim "$line")"
+    [[ -z "$raw" ]] && continue
+    enabled=1
+    case "$raw" in
+      \#*)
+        enabled=0
+        raw="${raw#\#}"
+        raw="$(trim "$raw")"
+        case "$raw" in
+          "[gone]"*) raw="$(trim "${raw#\[gone\]}")" ;;
+        esac
+        ;;
+      *)
+        raw="$(trim "${raw%%#*}")"
+        ;;
+    esac
+    [[ -z "$raw" ]] && continue
+    looks_like_path "$raw" || continue
+    p="$(expand_path "$raw")"
+    if [[ "$enabled" -eq 1 ]]; then
+      printf '%s\n' "$p" >>"$en_out"
+    else
+      [[ -n "$dis_out" ]] && printf '%s\n' "$p" >>"$dis_out"
+    fi
+  done <"$PROJECTS_FILE"
+}
+
+# 合并扫描结果写入 projects（保留原启用/禁用）
+write_projects_merged() {
+  # $1 = discovered abs paths file
+  local disc="$1"
+  local line abs port state seen_file raw
+  seen_file="$(mktemp -t gpa-seen.XXXXXX)"
+
+  {
+    echo "# Project list for pull"
+    echo "# Uncommented line = pull; leading # = skip"
+    echo "# Maintained by scan/init; comments are preserved on rescan."
+    echo "# Generated: $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "#"
+    echo "# --- projects ---"
+
+    # 1) 按旧文件顺序输出仍存在的项（保留启用/禁用）
+    if [[ -f "$PROJECTS_FILE" ]]; then
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        raw="$(trim "$line")"
+        [[ -z "$raw" ]] && continue
+        state=en
+        case "$raw" in
+          \#*)
+            state=dis
+            raw="${raw#\#}"
+            raw="$(trim "$raw")"
+            case "$raw" in "[gone]"*) raw="$(trim "${raw#\[gone\]}")" ;; esac
+            ;;
+          *)
+            raw="$(trim "${raw%%#*}")"
+            ;;
+        esac
+        looks_like_path "$raw" || continue
+        abs="$(expand_path "$raw")"
+        if [[ -d "$abs" ]]; then
+          abs="$(abspath "$abs")"
+        fi
+        if grep -Fxq "$abs" "$seen_file" 2>/dev/null; then
+          continue
+        fi
+        port="$(portable_path "$abs")"
+        if grep -Fxq "$abs" "$disc" 2>/dev/null; then
+          # 仍在本次扫描结果中：保留启用/禁用
+          printf '%s\n' "$abs" >>"$seen_file"
+          if [[ "$state" = "dis" ]]; then
+            printf '# %s\n' "$port"
+          else
+            printf '%s\n' "$port"
+          fi
+        elif [[ -d "$abs/.git" || -f "$abs/.git" || -d "$abs" ]]; then
+          # 磁盘仍在，但不在本次 roots 扫描范围：保留原状态（常见于缩小了 roots）
+          printf '%s\n' "$abs" >>"$seen_file"
+          if [[ "$state" = "dis" ]]; then
+            printf '# %s\n' "$port"
+          else
+            printf '%s\n' "$port"
+          fi
+        else
+          if [[ "$PRUNE_GONE" = "1" ]]; then
+            continue
+          else
+            printf '# [gone] %s\n' "$port"
+          fi
+        fi
+      done <"$PROJECTS_FILE"
+    fi
+
+    # 2) 追加新发现
+    local first_new=1
+    while IFS= read -r abs; do
+      [[ -z "$abs" ]] && continue
+      if grep -Fxq "$abs" "$seen_file" 2>/dev/null; then
+        continue
+      fi
+      if [[ "$first_new" -eq 1 ]]; then
+        echo "#"
+        echo "# --- newly discovered ---"
+        first_new=0
+      fi
+      printf '%s\n' "$abs" >>"$seen_file"
+      printf '%s\n' "$(portable_path "$abs")"
+    done <"$disc"
+  } >"${PROJECTS_FILE}.tmp"
+
+  mv "${PROJECTS_FILE}.tmp" "$PROJECTS_FILE"
+  rm -f "$seen_file"
+}
+
+# 若 roots 无可用目录：默认写入用户主目录 ~
+bootstrap_roots_if_needed() {
+  local tmp
+  tmp="$(mktemp -t gpa-probe.XXXXXX)"
+  if [[ "$FORCE_ROOTS" -eq 1 ]]; then
+    rm -f "$tmp"
+    return 0
+  fi
+  FORCE_ROOTS=0
+  load_roots_to "$tmp"
+  if [[ -s "$tmp" ]]; then
+    rm -f "$tmp"
+    return 0
+  fi
+  rm -f "$tmp"
+
+  CUSTOM_ROOTS=$'\n'"$HOME"
+  FORCE_ROOTS=1
+  write_roots_from_cli
+  FORCE_ROOTS=0
+  echo "$(c_ylw "roots 为空，已默认扫描用户主目录:") $HOME"
+  echo "  编辑扫描根: $ROOTS_FILE"
+  echo "  或使用: $(basename "$0") -r <目录>"
+}
+
+SCAN_COUNT=0
+
+# 执行扫描并更新 projects；数量写入 SCAN_COUNT
+do_scan() {
+  local quiet="${1:-0}"
+  TMP_ROOTS="$(mktemp -t gpa-roots.XXXXXX)"
+  TMP_DISC="$(mktemp -t gpa-disc.XXXXXX)"
+
+  if [[ "$FORCE_ROOTS" -eq 1 ]]; then
+    write_roots_from_cli
+  fi
+  bootstrap_roots_if_needed
+
+  FORCE_ROOTS=0
+  load_roots_to "$TMP_ROOTS"
+  [[ -s "$TMP_ROOTS" ]] || die "没有可用的扫描根目录（检查 roots 或传 -r）"
+
+  if [[ "$quiet" != "1" ]]; then
+    echo "配置目录: $CONFIG_HOME"
+    echo "扫描根:"
+    sed 's/^/  /' "$TMP_ROOTS"
+  fi
+  discover_repos <"$TMP_ROOTS" >"$TMP_DISC"
+  SCAN_COUNT="$(wc -l <"$TMP_DISC" | tr -d '[:space:]')"
+  write_projects_merged "$TMP_DISC"
+  if [[ "$quiet" != "1" ]]; then
+    echo "已更新 $(c_cyn "$PROJECTS_FILE")（发现 ${SCAN_COUNT} 个仓库，已保留原注释）"
+    echo
+  fi
+}
+
+cmd_init() {
+  resolve_runtime_opts
+  ensure_config_dir
+  write_default_config_if_missing
+  if [[ -n "$(printf '%s' "$CUSTOM_ROOTS" | sed '/^$/d')" ]]; then
+    write_roots_from_cli
+    FORCE_ROOTS=0
+  fi
+  do_scan 0
+  echo "已写入:"
+  echo "  $(c_cyn "$ROOTS_FILE")"
+  echo "  $(c_cyn "$PROJECTS_FILE")  (${SCAN_COUNT} 个仓库)"
+  echo "  $(c_cyn "$CONFIG_FILE")"
+  echo
+  echo "可编辑 projects 注释掉不需要的仓库；直接再跑本脚本即可拉取。"
+}
+
+cmd_scan() {
+  resolve_runtime_opts
+  ensure_config_dir
+  write_default_config_if_missing
+  do_scan 0
+}
+
+cmd_list() {
+  resolve_runtime_opts
+  [[ -f "$PROJECTS_FILE" ]] || die "缺少 projects，请先 init/scan"
+  local en dis
+  en="$(mktemp -t gpa-en.XXXXXX)"
+  dis="$(mktemp -t gpa-dis.XXXXXX)"
+  parse_projects "$en" "$dis"
+  echo "配置: $PROJECTS_FILE"
+  echo
+  echo "$(c_grn "启用 ($(wc -l <"$en" | tr -d '[:space:]'))"):"
+  if [[ -s "$en" ]]; then sed 's/^/  /' "$en"; else echo "  (无)"; fi
+  echo
+  echo "$(c_ylw "禁用 ($(wc -l <"$dis" | tr -d '[:space:]'))"):"
+  if [[ -s "$dis" ]]; then sed 's/^/  /' "$dis"; else echo "  (无)"; fi
+  rm -f "$en" "$dis"
+}
+
+cmd_roots() {
+  resolve_runtime_opts
+  TMP_ROOTS="$(mktemp -t gpa-roots.XXXXXX)"
+  load_roots_to "$TMP_ROOTS"
+  if [[ ! -s "$TMP_ROOTS" ]]; then
+    echo "(无 roots；请 init -r 或编辑 $ROOTS_FILE)"
+    return 0
+  fi
+  cat "$TMP_ROOTS"
+}
+
+# ---------- git pull ----------
+is_git_repo() {
+  git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1
+}
+
+repo_is_dirty() {
+  local repo="$1"
+  if ! git -C "$repo" diff --quiet 2>/dev/null; then return 0; fi
+  if ! git -C "$repo" diff --cached --quiet 2>/dev/null; then return 0; fi
+  if [[ -n "$(git -C "$repo" ls-files --others --exclude-standard 2>/dev/null | head -n 1)" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+in_merge_or_rebase() {
+  local repo="$1" gd
+  git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && return 0
+  git -C "$repo" rev-parse -q --verify REBASE_HEAD >/dev/null 2>&1 && return 0
+  gd="$(git -C "$repo" rev-parse --git-dir 2>/dev/null)" || return 1
+  [[ -d "${gd}/rebase-merge" || -d "${gd}/rebase-apply" ]] && return 0
+  return 1
+}
+
+pull_one() {
+  local repo="$1"
+  local branch upstream dirty=0 stashed=0 behind ahead rc
+
+  if [[ ! -d "$repo" ]]; then
+    record SKIP "$repo" "目录不存在（可 scan --prune-gone 或注释掉）"
+    return 0
+  fi
+  if ! is_git_repo "$repo"; then
+    record SKIP "$repo" "非 git 工作区"
+    return 0
+  fi
+
+  branch="$(git -C "$repo" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+  if [[ -z "$branch" ]]; then
+    record SKIP "$repo" "detached HEAD"
+    return 0
+  fi
+
+  upstream="$(git -C "$repo" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
+  if [[ -z "$upstream" ]]; then
+    if git -C "$repo" rev-parse --verify "origin/${branch}" >/dev/null 2>&1; then
+      upstream="origin/${branch}"
+    else
+      record SKIP "$repo" "无 upstream（git branch -u origin/<branch>）"
+      return 0
+    fi
+  fi
+
+  if repo_is_dirty "$repo"; then dirty=1; fi
+
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    git -C "$repo" fetch --quiet --prune 2>/dev/null || true
+    behind="$(git -C "$repo" rev-list --count "HEAD..${upstream}" 2>/dev/null || echo "?")"
+    record DRY "$repo" "branch=${branch} upstream=${upstream} behind=${behind} dirty=${dirty}"
+    return 0
+  fi
+
+  if [[ "$dirty" -eq 1 ]]; then
+    if [[ "$DO_STASH" = "1" ]]; then
+      if git -C "$repo" stash push -u -m "pull $(date +%Y%m%d%H%M%S)" >/dev/null 2>&1; then
+        stashed=1
+      else
+        record SKIP "$repo" "脏工作区且 stash 失败"
+        return 0
+      fi
+    else
+      record SKIP "$repo" "脏工作区（加 --stash 或先提交/清理）"
+      return 0
+    fi
+  fi
+
+  if in_merge_or_rebase "$repo"; then
+    record CONFLICT "$repo" "已有未完成 merge/rebase，请人工/AI 处理"
+    return 0
+  fi
+
+  if ! git -C "$repo" fetch --prune --quiet 2>/tmp/gpa-fetch-err.$$; then
+    record FAIL "$repo" "fetch 失败: $(tr '\n' ' ' </tmp/gpa-fetch-err.$$ 2>/dev/null)"
+    rm -f /tmp/gpa-fetch-err.$$
+    [[ "$stashed" -eq 1 ]] && git -C "$repo" stash pop >/dev/null 2>&1 || true
+    return 0
+  fi
+  rm -f /tmp/gpa-fetch-err.$$
+
+  if ! git -C "$repo" rev-parse --verify "$upstream" >/dev/null 2>&1; then
+    record SKIP "$repo" "upstream 不存在: ${upstream}"
+    [[ "$stashed" -eq 1 ]] && git -C "$repo" stash pop >/dev/null 2>&1 || true
+    return 0
+  fi
+
+  behind="$(git -C "$repo" rev-list --count "HEAD..${upstream}" 2>/dev/null || echo 0)"
+  ahead="$(git -C "$repo" rev-list --count "${upstream}..HEAD" 2>/dev/null || echo 0)"
+
+  if [[ "$behind" = "0" ]]; then
+    record OK "$repo" "已最新 (${branch})"
+    if [[ "$stashed" -eq 1 ]]; then
+      if ! git -C "$repo" stash pop >/dev/null 2>&1; then
+        record CONFLICT "$repo" "已最新，但 stash pop 冲突，请人工/AI 处理"
+      fi
+    fi
+    return 0
+  fi
+
+  set +e
+  if [[ "$FF_ONLY" = "1" ]]; then
+    git -C "$repo" merge --ff-only "$upstream" >/tmp/gpa-merge-out.$$ 2>/tmp/gpa-merge-err.$$
+  else
+    git -C "$repo" merge --no-edit "$upstream" >/tmp/gpa-merge-out.$$ 2>/tmp/gpa-merge-err.$$
+  fi
+  rc=$?
+  set -e
+
+  if [[ $rc -eq 0 ]]; then
+    if [[ "$ahead" = "0" ]]; then
+      record OK "$repo" "fast-forward ← ${upstream} (+${behind})"
+    else
+      record OK "$repo" "auto-merged ← ${upstream} (+${behind})"
+    fi
+    if [[ "$stashed" -eq 1 ]]; then
+      if ! git -C "$repo" stash pop >/dev/null 2>&1; then
+        record CONFLICT "$repo" "拉取成功，但 stash pop 冲突，请人工/AI 处理"
+      fi
+    fi
+  else
+    if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+      local conflicted
+      conflicted="$(git -C "$repo" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ')"
+      record CONFLICT "$repo" "无法自动合并，已保留冲突。文件: ${conflicted}"
+      if [[ "$stashed" -eq 1 ]]; then
+        record SKIP "$repo" "stash 仍保留；冲突解决并 commit 后: git stash pop"
+      fi
+    else
+      record FAIL "$repo" "merge 失败: $(tr '\n' ' ' </tmp/gpa-merge-err.$$ 2>/dev/null)"
+      [[ "$stashed" -eq 1 ]] && git -C "$repo" stash pop >/dev/null 2>&1 || true
+    fi
+  fi
+  rm -f /tmp/gpa-merge-out.$$ /tmp/gpa-merge-err.$$
+}
+
+count_status() {
+  local key="$1" n
+  [[ -s "$RESULT_FILE" ]] || { echo 0; return; }
+  n="$(grep -c "^${key}|" "$RESULT_FILE" 2>/dev/null || true)"
+  echo "${n:-0}"
+}
+
+print_section() {
+  local key="$1" title="$2"
+  [[ -s "$RESULT_FILE" ]] || return 0
+  grep -q "^${key}|" "$RESULT_FILE" 2>/dev/null || return 0
+  echo "---- ${title} ----"
+  grep "^${key}|" "$RESULT_FILE" | while IFS='|' read -r st path detail; do
+    printf '  %s\n    %s\n' "$path" "$(c_dim "$detail")"
+  done
+  echo
+}
+
+cmd_pull() {
+  resolve_runtime_opts
+  ensure_config_dir
+  write_default_config_if_missing
+
+  # 默认：先初始化/扫描，再拉取
+  if [[ "$SKIP_SCAN" -eq 0 ]]; then
+    do_scan 0
+  else
+    [[ -f "$PROJECTS_FILE" ]] || die "缺少 projects 且指定了 --no-scan；请去掉 --no-scan 再跑"
+  fi
+
+  RESULT_FILE="$(mktemp -t gpa-result.XXXXXX)"
+  local en_list
+  en_list="$(mktemp -t gpa-en.XXXXXX)"
+  parse_projects "$en_list"
+
+  if [[ ! -s "$en_list" ]]; then
+    rm -f "$en_list"
+    die "没有可拉取的仓库。
+  - 若刚扫描为 0：检查 roots / max_depth，或用 -r 指定目录
+  - 若列表非空但全被注释：编辑 $PROJECTS_FILE 取消行首 #"
+  fi
+
+  local total i repo last st
+  total="$(wc -l <"$en_list" | tr -d '[:space:]')"
+  echo "将拉取 ${total} 个启用项目（projects 中未注释）"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "$(c_ylw "DRY-RUN：不 merge")"
+  fi
+  echo
+
+  i=0
+  while IFS= read -r repo; do
+    [[ -z "$repo" ]] && continue
+    # 启用列表里存的是 expand 后路径；再 abs 一次
+    if [[ -d "$repo" ]]; then
+      repo="$(abspath "$repo")"
+    fi
+    i=$((i + 1))
+    printf '[%d/%d] %s ... ' "$i" "$total" "$repo"
+    pull_one "$repo"
+    last="$(tail -n 1 "$RESULT_FILE")"
+    st="${last%%|*}"
+    case "$st" in
+      OK) echo "$(c_grn OK)" ;;
+      DRY) echo "$(c_ylw DRY)" ;;
+      SKIP) echo "$(c_ylw SKIP)" ;;
+      CONFLICT) echo "$(c_red CONFLICT)" ;;
+      FAIL) echo "$(c_red FAIL)" ;;
+      *) echo "$st" ;;
+    esac
+  done <"$en_list"
+  rm -f "$en_list"
+
+  echo
+  echo "======== 汇总 ========"
+  local ok dry skip conflict fail
+  ok="$(count_status OK | tr -d '[:space:]')"
+  dry="$(count_status DRY | tr -d '[:space:]')"
+  skip="$(count_status SKIP | tr -d '[:space:]')"
+  conflict="$(count_status CONFLICT | tr -d '[:space:]')"
+  fail="$(count_status FAIL | tr -d '[:space:]')"
+  echo "OK=${ok}  SKIP=${skip}  CONFLICT=${conflict}  FAIL=${fail}  DRY=${dry}"
+  echo
+
+  print_section CONFLICT "需人工 / AI 合并"
+  print_section FAIL "失败"
+  print_section SKIP "已跳过"
+
+  if [[ "$conflict" != "0" ]]; then
+    cat <<'EOF'
+冲突处理:
+  1. cd <仓库> && git status
+  2. 打开冲突文件，人工或让 AI 合并
+  3. git add <文件> && git commit
+  放弃本次拉取: git merge --abort
+EOF
+    exit 2
+  fi
+  if [[ "$fail" != "0" ]]; then
+    exit 1
+  fi
+  exit 0
+}
+
+# ---------- dispatch ----------
+case "$CMD" in
+  init) cmd_init ;;
+  scan) cmd_scan ;;
+  list) cmd_list ;;
+  roots) cmd_roots ;;
+  pull) cmd_pull ;;
+  *) usage 3 ;;
+esac
