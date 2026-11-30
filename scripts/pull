@@ -275,8 +275,9 @@ should_close_terminal() {
 
 close_terminal_window() {
   should_close_terminal || return 0
-  printf '\n完成，正在关闭窗口…\n'
-  sleep 1
+  # 仅在脚本真正结束后关窗；给用户一眼看清汇总
+  printf '\n完成，正在关闭窗口…\n' >&2
+  sleep 2
   /usr/bin/osascript >/dev/null 2>&1 <<'APPLESCRIPT' || true
 tell application "Terminal"
   try
@@ -287,10 +288,12 @@ APPLESCRIPT
 }
 
 cleanup() {
+  # 保存触发 EXIT 前的状态码（必须在任何命令之前读取 $?）
   local ec=$?
-  rm -f "$RESULT_FILE" "$TMP_ROOTS" "$TMP_DISC" "$TMP_NEW"
+  trap - EXIT
+  rm -f "$RESULT_FILE" "$TMP_ROOTS" "$TMP_DISC" "$TMP_NEW" 2>/dev/null || true
   close_terminal_window
-  return "$ec"
+  exit "$ec"
 }
 trap cleanup EXIT
 
@@ -342,26 +345,39 @@ write_roots_from_cli() {
 }
 
 # ---------- discover ----------
+# find 扫家目录时常因权限返回非 0；在 set -e / pipefail 下必须吞掉，否则会中途退出。
 discover_repos() {
   # stdin: roots one per line → stdout: abs repo paths
-  local root gitpath repo
+  local root gitpath repo raw found
+  found="$(mktemp -t gpa-found.XXXXXX)"
+  : >"$found"
   while IFS= read -r root; do
     [[ -z "$root" ]] && continue
+    raw="$(mktemp -t gpa-find.XXXXXX)"
+    # 先 prune 常见噪音/受保护目录，再匹配 .git；忽略 find 退出码
     find "$root" -maxdepth "$MAX_DEPTH" \
-      \( -name .git -type d -o -name .git -type f \) 2>/dev/null \
-      | while IFS= read -r gitpath; do
-          # 通用噪音目录（与具体业务无关）
-          case "$gitpath" in
-            */node_modules/*|*/Pods/*|*/DerivedData/*|*/.build/*|*/.gradle/*|*/vendor/bundle/*) continue ;;
-            */.cache/*|*/.npm/*|*/.cargo/*|*/.rustup/*|*/.local/share/*) continue ;;
-            */Library/*|*/.Trash/*|*/Trash/*|*/AppData/*|*/Applications/*) continue ;;
-          esac
-          repo="$(dirname "$gitpath")"
-          if git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-            abspath "$repo"
-          fi
-        done
-  done | sort -u
+      \( \
+        -name node_modules -o -name Pods -o -name DerivedData -o -name .build -o \
+        -name .gradle -o -name .cache -o -name .npm -o -name .cargo -o -name .rustup -o \
+        -name Library -o -name .Trash -o -name Trash -o -name AppData -o -name Applications \
+      \) -prune -o \
+      \( -name .git \( -type d -o -type f \) -print \) \
+      >"$raw" 2>/dev/null || true
+    while IFS= read -r gitpath; do
+      [[ -z "$gitpath" ]] && continue
+      case "$gitpath" in
+        */vendor/bundle/*|*/.local/share/*) continue ;;
+      esac
+      repo="$(dirname "$gitpath")"
+      if git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        abspath "$repo" >>"$found"
+      fi
+    done <"$raw"
+    rm -f "$raw"
+  done
+  sort -u "$found"
+  rm -f "$found"
+  return 0
 }
 
 # ---------- projects file ----------
@@ -542,8 +558,9 @@ do_scan() {
     echo "配置目录: $CONFIG_HOME"
     echo "扫描根:"
     sed 's/^/  /' "$TMP_ROOTS"
+    echo "扫描中（max_depth=${MAX_DEPTH}），请稍候…"
   fi
-  discover_repos <"$TMP_ROOTS" >"$TMP_DISC"
+  discover_repos <"$TMP_ROOTS" >"$TMP_DISC" || true
   SCAN_COUNT="$(wc -l <"$TMP_DISC" | tr -d '[:space:]')"
   write_projects_merged "$TMP_DISC"
   if [[ "$quiet" != "1" ]]; then
