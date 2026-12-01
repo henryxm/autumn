@@ -1,10 +1,12 @@
 package cn.org.autumn.modules.sys.controller;
 
 import cn.org.autumn.annotation.SkipInterceptor;
+import cn.org.autumn.config.JsonTypeConfigRefresher;
 import cn.org.autumn.crypto.FieldEncryptContext;
 import cn.org.autumn.crypto.FieldEncryptMigrationService;
 import cn.org.autumn.crypto.FieldEncryptService;
 import cn.org.autumn.exception.AException;
+import cn.org.autumn.modules.sys.entity.JsonConfigRefreshResult;
 import cn.org.autumn.modules.sys.entity.SysConfigEntity;
 import cn.org.autumn.modules.sys.service.SysConfigService;
 import cn.org.autumn.modules.sys.support.AdminAccessGuard;
@@ -191,6 +193,45 @@ public class ConfigSecureAdminController {
     }
 
     /**
+     * 预览补全：按 Java 类把缺失字段合并进当前明文，不写库。编辑页据此回填后再保存。
+     */
+    @PostMapping("/previewJson")
+    public R previewJson(@RequestBody SysConfigEntity body, HttpServletRequest request) {
+        return admin(request, "previewJson", () -> {
+            if (body == null || body.getId() == null)
+                return R.error("id 不能为空");
+            JsonConfigRefreshResult result = sysConfigService.previewJsonConfigFields(body.getId(), body.getParamValue());
+            if ("配置不存在".equals(result.getMessage()))
+                return R.error(result.getMessage());
+            return R.ok().put("data", result);
+        });
+    }
+
+    /**
+     * 写库补全 json_type 缺失字段。库内已是 ENC$ 时仍按密文写回。
+     */
+    @PostMapping("/refreshJson")
+    public R refreshJson(@RequestParam(value = "paramKey", required = false) String paramKey,
+                         @RequestParam(value = "confirm", defaultValue = "false") boolean confirm,
+                         HttpServletRequest request) {
+        if (!confirm)
+            return admin(request, "refreshJson", () -> R.error("写入须传 confirm=true"));
+        return admin(request, "refreshJson", () -> {
+            List<JsonConfigRefreshResult> results = sysConfigService.refreshJsonConfigFields(paramKey);
+            long changed = 0;
+            if (results != null) {
+                for (JsonConfigRefreshResult item : results) {
+                    if (item != null && item.isChanged())
+                        changed++;
+                }
+            }
+            adminAccessGuard.auditWithIp(request, "config_secure_refresh_json",
+                    "paramKey=" + StringUtils.defaultString(paramKey) + " changed=" + changed);
+            return R.ok().put("data", results).put("changed", changed);
+        });
+    }
+
+    /**
      * 清 Redis + 本机从 DB 回源 + 通知集群各节点丢弃脏缓存。
      */
     @PostMapping("/reload")
@@ -288,6 +329,7 @@ public class ConfigSecureAdminController {
         row.put("canEncrypt", !atRestEncrypted && fieldEncryptService.isKeyConfigured()
                 && StringUtils.isNotBlank(plain));
         row.put("canDecrypt", atRestEncrypted && fieldEncryptService.isReadDecryptEnabled());
+        row.put("canRefreshJson", JsonTypeConfigRefresher.isJsonTypeConfig(entity.getType(), entity.getOptions(), SysConfigService.json_type));
         return row;
     }
 

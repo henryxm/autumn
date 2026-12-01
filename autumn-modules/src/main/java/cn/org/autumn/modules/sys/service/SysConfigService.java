@@ -1994,6 +1994,54 @@ public class SysConfigService extends EncryptModuleService<SysConfigDao, SysConf
         return results;
     }
 
+    /**
+     * 按当前编辑中的明文 JSON 预览补全结果，不写库。{@code plainValue} 空白时用库中明文。
+     */
+    public JsonConfigRefreshResult previewJsonConfigFields(Long id, String plainValue) {
+        JsonConfigRefreshResult result = new JsonConfigRefreshResult();
+        if (id == null) {
+            result.setMessage("id 不能为空");
+            return result;
+        }
+        SysConfigEntity entity = getById(id);
+        if (entity == null) {
+            result.setMessage("配置不存在");
+            return result;
+        }
+        result.setParamKey(entity.getParamKey());
+        result.setClassName(entity.getOptions());
+        if (!isJsonTypeConfig(entity)) {
+            result.setMessage("非 JSON 类型配置，已跳过");
+            return result;
+        }
+        String source = StringUtils.isNotBlank(plainValue) ? plainValue : entity.getParamValue();
+        if (isCipherPrefix(source)) {
+            result.setMessage("当前值仍是密文，无法刷新");
+            return result;
+        }
+        try {
+            MergeResult outcome = JsonTypeConfigRefresher.mergeMissingFields(entity.getOptions(), source);
+            result.setAddedFields(outcome.getAddedFields());
+            result.setFixes(outcome.getFixes());
+            result.setChanged(outcome.isChanged());
+            result.setJson(outcome.getJson());
+            if (!outcome.getAddedFields().isEmpty())
+                result.setMessage("已补全缺失字段，请修改后保存");
+            else if (!outcome.getFixes().isEmpty())
+                result.setMessage("已校验并修正，请确认后保存");
+            else if (outcome.isChanged())
+                result.setMessage("已刷新结构，请确认后保存");
+            else
+                result.setMessage("无需刷新");
+        } catch (Exception e) {
+            result.setChanged(false);
+            result.setJson(null);
+            result.setMessage("刷新失败: " + e.getMessage());
+            log.warn("Preview json config failed: key={}, class={}, error={}", entity.getParamKey(), entity.getOptions(), e.getMessage());
+        }
+        return result;
+    }
+
     private JsonConfigRefreshResult refreshJsonConfigEntity(SysConfigEntity entity) {
         JsonConfigRefreshResult result = new JsonConfigRefreshResult();
         result.setParamKey(entity.getParamKey());
@@ -2002,32 +2050,68 @@ public class SysConfigService extends EncryptModuleService<SysConfigDao, SysConf
             result.setMessage("非 JSON 类型配置，已跳过");
             return result;
         }
+        boolean cipherAtRest = entity.getId() != null && isParamValueEncryptedAtRest(entity.getId());
+        if (isCipherPrefix(entity.getParamValue())) {
+            result.setMessage("值为密文且无法解密，已跳过");
+            return result;
+        }
         try {
             MergeResult outcome = JsonTypeConfigRefresher.mergeMissingFields(entity.getOptions(), entity.getParamValue());
             result.setAddedFields(outcome.getAddedFields());
             result.setFixes(outcome.getFixes());
-            result.setChanged(outcome.isChanged());
-            if (outcome.isChanged()) {
-                entity.setParamValue(outcome.getJson());
-                update(entity);
-                if (!outcome.getAddedFields().isEmpty()) {
-                    result.setMessage("已补全缺失字段");
-                } else if (!outcome.getFixes().isEmpty()) {
-                    result.setMessage("已校验并修正配置");
-                } else {
-                    result.setMessage("已刷新");
-                }
-                if (log.isDebugEnabled()) {
-                    log.debug("Refreshed json config: key={}, added={}", entity.getParamKey(), outcome.getAddedFields());
-                }
-            } else {
+            if (!outcome.isChanged()) {
                 result.setMessage("无需刷新");
+                return result;
             }
+            entity.setParamValue(outcome.getJson());
+            writeRefreshedJson(entity, cipherAtRest);
+            result.setChanged(true);
+            if (!outcome.getAddedFields().isEmpty())
+                result.setMessage("已补全缺失字段");
+            else if (!outcome.getFixes().isEmpty())
+                result.setMessage("已校验并修正配置");
+            else
+                result.setMessage("已刷新");
+            if (log.isDebugEnabled())
+                log.debug("Refreshed json config: key={}, added={}", entity.getParamKey(), outcome.getAddedFields());
         } catch (Exception e) {
+            result.setChanged(false);
             result.setMessage("刷新失败: " + e.getMessage());
             log.warn("Refresh json config failed: key={}, class={}, error={}", entity.getParamKey(), entity.getOptions(), e.getMessage());
         }
         return result;
+    }
+
+    /**
+     * 写回补全后的 JSON，并保持原落库加密态：
+     * <ul>
+     *   <li>库内明文：跳过写前加密，避免全局写开关开启时「刷新字段」顺带变成 ENC$</li>
+     *   <li>库内 ENC$：强制再加密写回，避免写开关关闭时把密文刷成明文</li>
+     * </ul>
+     */
+    private void writeRefreshedJson(SysConfigEntity entity, boolean cipherAtRest) {
+        if (!cipherAtRest) {
+            FieldEncryptContext.runSkip(() -> update(entity));
+            return;
+        }
+        if (encrypt == null || !encrypt.isKeyConfigured())
+            throw new IllegalStateException("库值为密文但密钥未就绪");
+        if (encrypt.getFields(SysConfigEntity.class).isEmpty())
+            encrypt.registerEntity(SysConfigEntity.class);
+        if (encrypt.getFields(SysConfigEntity.class).isEmpty())
+            throw new IllegalStateException("paramValue 未登记加密字段，已跳过以免明文覆盖密文");
+        String plain = entity.getParamValue();
+        FieldEncryptContext.runSkip(() -> {
+            encrypt.applyEncryptBeforePersist(entity);
+            update(entity);
+        });
+        // runSkip 期间 restoreAfterWrite 仍会尝试解密；若仍为 ENC$（密钥/读解密异常），缓存改回明文避免业务读到密文
+        if (isCipherPrefix(entity.getParamValue())) {
+            entity.setParamValue(plain);
+            sysConfigRedis.saveOrUpdate(entity);
+            if (map != null)
+                map.put(entity.getParamKey(), entity);
+        }
     }
 
     static boolean isJsonTypeConfig(SysConfigEntity entity) {

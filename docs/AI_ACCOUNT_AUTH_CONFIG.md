@@ -247,7 +247,7 @@ return R.ok().put("data", redirect);
 1. 按 Java 类 + `@ConfigField` / `@ConfigParam` 反射生成 **完整默认 JSON**（`Gson` **serializeNulls**，null 字段也会写入）；
 2. **递归合并** 到库中已有 JSON——**已有键保留原值**，仅 **补缺失键**；
 3. 反序列化后调用 `validateAndFix()`、`normalize()`（若存在）；
-4. 有变更则写回 `sys_config`。
+4. 有变更则写回 `sys_config`，并**保持原落库加密态**：库内明文写回仍为明文（不因全局写开关开启而顺带加密）；库内 `ENC$` 强制再加密写回（不因写开关关闭而落成明文）。
 
 适用于 **所有** `type=json` 且 `options` 非空的配置行，不限于内置 11 种。
 
@@ -260,7 +260,14 @@ return R.ok().put("data", redirect);
 | 刷新 JSON 字段 | 刷新 **当前选中行** |
 | 刷新全部 JSON | 刷新库中 **全部** json_type 行 |
 
-权限：`sys:config:update`
+**运维监控 → 配置安全**（`configsecure.html`，系统管理员 + 管理 IP）：
+
+| 按钮 | 作用 |
+|------|------|
+| 列表「刷新字段」/「刷新全部 JSON」 | 直接写库；保持原落库加密态；「全部」含 `status=0` 隐藏项 |
+| 编辑页「刷新字段」 | 预览补全，**不写库**；仅 `changed=true` 时回填编辑框，改值后点保存 |
+
+权限：参数管理为 `sys:config:update`；配置安全页为运维门禁（超管 + IP 白名单）。
 
 ### 7.4 HTTP API
 
@@ -271,7 +278,14 @@ POST /sys/config/refreshJson?paramKey=ACCOUNT_AUTH_CONFIG
 
 权限：`sys:config:update`
 
-响应示例：
+配置安全页（系统管理员 + 管理 IP + CSRF）：
+
+```
+POST /sys/configsecure/refreshJson          confirm=true，可选 paramKey（空则全部）
+POST /sys/configsecure/previewJson          JSON：id、paramValue；只返回补全结果，不写库
+```
+
+写库刷新响应示例（无 `json` 字段）：
 
 ```json
 {
@@ -287,6 +301,21 @@ POST /sys/config/refreshJson?paramKey=ACCOUNT_AUTH_CONFIG
       "message": "已补全缺失字段"
     }
   ]
+}
+```
+
+预览响应在 `data` 上额外带合并后明文 `json`（仅单条 preview，避免批量响应带出全部配置）：
+
+```json
+{
+  "code": 0,
+  "data": {
+    "paramKey": "ACCOUNT_AUTH_CONFIG",
+    "changed": true,
+    "addedFields": ["postLoginRedirect"],
+    "json": "{\"registerEnabled\":true,\"postLoginRedirect\":null}",
+    "message": "已补全缺失字段，请修改后保存"
+  }
 }
 ```
 

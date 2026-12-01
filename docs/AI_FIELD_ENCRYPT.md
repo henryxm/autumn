@@ -303,8 +303,10 @@ IDEA「没配 yml key 却能加解密」= Redis/env 已有历史密钥。**推�
 | `POST /clearLocalCache` | 清本机 map/JSON 缓存并从 DB 回源 |
 | `POST /clearRedis` | 清共享 Redis 中 SysConfig 值缓存 |
 | `POST /reload` | 清 Redis + 本机回源 DB + Pub/Sub 通知集群（同迁移后刷新） |
+| `POST /previewJson` | 按当前明文 JSON 预览补全 json_type 缺失字段，**不写库**；请求体 `id` + `paramValue`；响应 `data.json` 为合并后明文（仅 preview 填）；编辑页有 `changed` 时才回填，再保存 |
+| `POST /refreshJson` | 写库补全；`confirm=true`；可选 `paramKey`（空则全部 json_type，含隐藏项）；**保持原落库加密态**：明文仍明文，`ENC$` 仍强制再加密写回（不因全局写开关关闭而落成明文） |
 
-菜单：**运维监控 → 配置安全**；**参数管理**（`modules/sys/config`）工具栏「配置安全」快捷跳转；数据库管理页快捷入口一并提供。列表支持单行「加密 / 解密 / 编辑」；编辑保存后自动加密落库；配置安全页可回跳参数管理 / 字段存储加密。页面「缓存管理」可手动清理本机/Redis 或全量重载。
+菜单：**运维监控 → 配置安全**；**参数管理**（`modules/sys/config`）工具栏「配置安全」快捷跳转；数据库管理页快捷入口一并提供。列表支持单行「加密 / 解密 / 编辑」；`type=json` 且 `options` 为 Java 类时另有「刷新字段」（直接写库）和工具栏「刷新全部 JSON」。编辑页对同一类配置提供「刷新字段」：只把缺失键补进编辑框，确认后再保存。编辑保存后自动加密落库；配置安全页可回跳参数管理 / 字段存储加密。页面「缓存管理」可手动清理本机/Redis 或全量重载。
 
 ---
 

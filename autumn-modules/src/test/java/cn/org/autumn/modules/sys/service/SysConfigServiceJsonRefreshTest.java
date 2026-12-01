@@ -81,4 +81,12 @@ class SysConfigServiceJsonRefreshTest {
         assertTrue(parsed.isRegisterEnabled());
         assertFalse(parsed.isForgotPasswordEnabled());
     }
+
+    @Test
+    void mergeMissingFields_noopWhenAllKeysPresent() throws Exception {
+        String className = AccountAuthConfig.class.getName();
+        JsonTypeConfigRefresher.MergeResult full = JsonTypeConfigRefresher.mergeMissingFields(className, "{}");
+        JsonTypeConfigRefresher.MergeResult again = JsonTypeConfigRefresher.mergeMissingFields(className, full.getJson());
+        assertTrue(again.getAddedFields().isEmpty());
+    }
 }

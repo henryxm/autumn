@@ -136,7 +136,7 @@
         }
         table.config-table {
             width: 100%;
-            min-width: 980px;
+            min-width: 1080px;
             border-collapse: collapse;
             font-size: 13px;
             table-layout: fixed;
@@ -158,7 +158,7 @@
         table.config-table td.col-rest { text-align: center; }
         table.config-table .col-val { width: auto; }
         table.config-table .col-remark { width: 16%; min-width: 110px; }
-        table.config-table .col-ops { width: 220px; }
+        table.config-table .col-ops { width: 280px; }
         .cell-clip {
             overflow: hidden;
             text-overflow: ellipsis;
@@ -223,7 +223,8 @@
         .badge-enc { background: #dcfce7; color: #166534; }
         .badge-plain { background: #fef3c7; color: #92400e; }
         .badge-unk { background: #e2e8f0; color: #475569; }
-        .ops { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; }
+        .ops { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .badge-json { background: #dbeafe; color: #1e40af; margin-top: 4px; }
         select.limit-select {
             padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px;
             background: #fff;
@@ -337,6 +338,7 @@
                             <input type="text" v-model="q.paramKey" @keyup.enter="query" placeholder="按参数名筛选">
                             <button type="button" class="btn btn-sm" @click="query">查询</button>
                             <button type="button" class="btn btn-success btn-sm" @click="add">新增</button>
+                            <button type="button" class="btn btn-outline btn-sm" :disabled="refreshBusy" @click="refreshJsonAll">刷新全部 JSON</button>
                         </div>
                         <div class="toolbar-right">
                             <span class="muted">每页</span>
@@ -348,6 +350,7 @@
                             <span class="muted">条</span>
                         </div>
                     </div>
+                    <p class="hint" style="margin-top:0;">JSON 类型（options 为 Java 类）可刷新字段：保留已有值，按类默认值补上新增键。「刷新全部」会扫库中全部 json_type（含 status=0 隐藏项）。列表刷新直接写库且保持原落库加密态（明文仍明文，ENC$ 仍 ENC$）。编辑页「刷新字段」只更新编辑框，有变更时才回填，改完再保存。</p>
                     <div class="table-wrap">
                     <table class="config-table">
                         <thead>
@@ -369,7 +372,10 @@
                         <tbody v-else>
                         <tr v-for="row in list" :key="row.id">
                             <td class="mono" v-text="row.id"></td>
-                            <td class="mono"><span class="cell-clip" :title="row.paramKey" v-text="row.paramKey"></span></td>
+                            <td class="mono">
+                                <span class="cell-clip" :title="row.paramKey" v-text="row.paramKey"></span>
+                                <span v-if="row.canRefreshJson" class="badge badge-json">JSON</span>
+                            </td>
                             <td class="col-rest">
                                 <span class="badge" :class="row.atRestEncrypted ? 'badge-enc' : (status.keyConfigured ? 'badge-plain' : 'badge-unk')"
                                       v-text="row.atRestEncrypted ? '已加密' : '明文'"></span>
@@ -379,6 +385,8 @@
                             <td class="col-ops">
                                 <div class="ops">
                                     <button type="button" class="btn btn-outline btn-sm" @click="edit(row.id)">编辑</button>
+                                    <button v-if="row.canRefreshJson" type="button" class="btn btn-outline btn-sm"
+                                            :disabled="refreshBusy" @click="refreshJsonRow(row)">刷新字段</button>
                                     <button type="button" class="btn btn-success btn-sm"
                                             :disabled="!row.canEncrypt || busyId===row.id"
                                             @click="encryptOne(row)">加密</button>
@@ -420,9 +428,13 @@
                         <label>参数名</label>
                         <input type="text" v-model="config.paramKey" :readonly="!!config.id">
                     </div>
+                    <div class="form-row" v-if="isJsonConfig()">
+                        <label>JSON 模型</label>
+                        <div style="padding-top:8px;overflow-wrap:anywhere;" class="mono" v-text="config.options"></div>
+                    </div>
                     <div class="form-row">
                         <label>参数值（明文）</label>
-                        <textarea v-model="config.paramValue" placeholder="编辑明文；有密钥时保存后自动 ENC$ 落库"></textarea>
+                        <textarea v-model="config.paramValue" :style="isJsonConfig() ? { minHeight: '220px' } : null" placeholder="编辑明文；有密钥时保存后自动 ENC$ 落库"></textarea>
                     </div>
                     <div class="form-row">
                         <label>备注</label>
@@ -430,8 +442,10 @@
                     </div>
                     <div class="toolbar" style="margin-top:8px;">
                         <button type="button" class="btn" :disabled="saving" @click="saveOrUpdate">保存</button>
+                        <button v-if="isJsonConfig()" type="button" class="btn btn-outline" :disabled="refreshing || saving" @click="refreshJsonEditor">刷新字段</button>
                         <button type="button" class="btn btn-outline" @click="reload">取消</button>
                     </div>
+                    <p class="hint" v-if="isJsonConfig()">刷新字段按上方 Java 类补全编辑框里缺失的键（已有值不变，新键为类默认值）。此处不写库，改完点保存。</p>
                     <p class="hint">展示与编辑均为明文。有密钥时本页保存会强制加密落库（不依赖全局写开关）；无密钥则按明文写入。</p>
                 </div>
             </div>
@@ -496,7 +510,9 @@
             saving: false,
             editAtRestEncrypted: false,
             cacheBusy: false,
-            cacheResult: ''
+            cacheResult: '',
+            refreshBusy: false,
+            refreshing: false
         },
         mounted: function() {
             this.loadStatus();
@@ -504,6 +520,10 @@
         },
         methods: {
             yn: function(v) { return v ? '是' : '否'; },
+            isJsonConfig: function() {
+                var c = this.config || {};
+                return c.type === 'json' && !!c.options;
+            },
             truncate: function(s, n) {
                 s = s == null ? '' : String(s);
                 return s.length > n ? s.substring(0, n) + '…' : s;
@@ -676,6 +696,91 @@
             },
             restore: function(dryRun) {
                 this.runMigrate('restore', dryRun);
+            },
+            refreshJsonRow: function(row) {
+                if (!row || !row.canRefreshJson) return;
+                if (!confirm('刷新「' + (row.paramKey || '') + '」缺失的 JSON 字段？\n已有值保持不变，新字段按类默认值补全并写入数据库。落库加密态不变。')) return;
+                this.runRefreshJson(row.paramKey);
+            },
+            refreshJsonAll: function() {
+                if (!confirm('刷新全部 JSON 类型配置的缺失字段？\n已有值保持不变。包含当前列表未展示的隐藏项（含 status=0）。落库加密态不变：明文仍明文，ENC$ 仍 ENC$。')) return;
+                this.runRefreshJson('');
+            },
+            runRefreshJson: function(paramKey) {
+                var v = this;
+                if (v.refreshBusy) return;
+                v.refreshBusy = true;
+                postApi(api + '/refreshJson', {
+                    paramKey: paramKey || '',
+                    confirm: true
+                }, function(res) {
+                    v.refreshBusy = false;
+                    if (res && res.code === 0) {
+                        v.toast(v.summarizeRefresh(res));
+                        v.reload();
+                    } else {
+                        v.toast((res && res.msg) || '刷新失败', true);
+                    }
+                }, function() {
+                    v.refreshBusy = false;
+                    v.toast('刷新失败', true);
+                });
+            },
+            summarizeRefresh: function(res) {
+                var lines = [];
+                if (res.changed > 0) lines.push('已更新 ' + res.changed + ' 项');
+                else lines.push('JSON 配置均已是最新结构');
+                var data = res.data || [];
+                data.forEach(function(item) {
+                    if (!item || !item.paramKey) return;
+                    if (item.changed && item.addedFields && item.addedFields.length) {
+                        lines.push(item.paramKey + ' 新增: ' + item.addedFields.join(', '));
+                    } else if (item.message && (item.message.indexOf('失败') >= 0 || item.message.indexOf('跳过') >= 0 || item.message.indexOf('无法') >= 0)) {
+                        lines.push(item.paramKey + ': ' + item.message);
+                    }
+                });
+                return lines.join('；');
+            },
+            refreshJsonEditor: function() {
+                var v = this;
+                if (!v.isJsonConfig() || !v.config.id) {
+                    v.toast('请先保存为带模型类的 JSON 配置后再刷新', true);
+                    return;
+                }
+                if (!confirm('按 Java 类补全当前编辑框中缺失的 JSON 字段？\n已有值保持不变。补全后请修改新字段，再点保存写入。')) return;
+                v.refreshing = true;
+                postJson(api + '/previewJson', {
+                    id: v.config.id,
+                    paramValue: v.config.paramValue == null ? '' : v.config.paramValue
+                }, function(res) {
+                    v.refreshing = false;
+                    if (!(res && res.code === 0 && res.data)) {
+                        v.toast((res && res.msg) || '刷新失败', true);
+                        return;
+                    }
+                    var item = res.data;
+                    if (item.message && (item.message.indexOf('失败') >= 0 || item.message.indexOf('跳过') >= 0 || item.message.indexOf('无法') >= 0)) {
+                        v.toast(item.message, true);
+                        return;
+                    }
+                    if (!item.changed) {
+                        v.toast(item.message || '无需刷新');
+                        return;
+                    }
+                    if (item.json == null) {
+                        v.toast(item.message || '刷新失败', true);
+                        return;
+                    }
+                    v.config.paramValue = item.json;
+                    if (item.addedFields && item.addedFields.length) {
+                        v.toast('新增 ' + item.addedFields.join(', ') + '，请修改后保存');
+                    } else {
+                        v.toast(item.message || '已刷新');
+                    }
+                }, function() {
+                    v.refreshing = false;
+                    v.toast('刷新失败', true);
+                });
             },
             runMigrate: function(path, dryRun) {
                 var v = this;

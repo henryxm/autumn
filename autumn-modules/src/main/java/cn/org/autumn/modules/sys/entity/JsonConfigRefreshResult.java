@@ -17,10 +17,6 @@ public class JsonConfigRefreshResult implements Serializable {
     private List<String> addedFields = new ArrayList<>();
     private List<String> fixes = new ArrayList<>();
     private String message;
-
-    public void addAddedField(String field) {
-        if (field != null && !field.isEmpty()) {
-            addedFields.add(field);
-        }
-    }
+    /** 仅预览补全时回传合并后的明文 JSON；写库刷新不填，避免批量响应带出全部配置。 */
+    private String json;
 }
