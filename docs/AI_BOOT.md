@@ -9,6 +9,7 @@
 - 默认从 `ModuleService` 继承链出发实现业务：
   - `ModuleService -> BaseService -> ShareCacheService -> BaseCacheService -> BaseQueueService`
 - **与实体相关的业务逻辑必须写在对应 `*Service`**（Controller 只编排）；**禁止对外直接引用 Dao**，一律经 Service（Service 持有 Dao）。实体用 Lombok **`@Getter`/`@Setter`**；日志用 **`@Slf4j`**（**`docs/AI_STANDARDS.md` §2.0～§2.1、§13**）。
+- **实体 `*Service` 若覆写 `init()`**：除非文档化例外，**必须**调用 **`super.init()`**，再写种子/回填（**`docs/AI_STANDARDS.md` §13**、**`docs/AI_MAP.md` §2.7**）。
 - 页面开发默认使用**用户视角**描述功能与交互；除非需求有特殊说明，禁止在页面文案中出现开发术语、后台表名/函数名、技术架构描述。
 - **应用层与数据访问强制规范**（Service 业务落点、内外 API、生成空壳、禁止生产 `@Scheduled`、注解建表、Dao Provider、Controller 禁 Dao 等）见 **`docs/AI_STANDARDS.md`**，与本文同步遵守。
 

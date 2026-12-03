@@ -45,6 +45,7 @@ RobotService
 ## 4. CRUD 与 Dao
 
 - **对外禁止直接引用 Dao**（与 **`docs/AI_STANDARDS.md` §13** 一致）：Dao **只**由所属 **`ModuleService` 经 `baseMapper` 持有**。Controller / 其它 Service / Facade / Listener / 独立 Job Bean 等**一律禁止**注入或调用任何 `*Dao`；跨实体协作**只调对方 Service**。
+- **覆写 `init()`**：实体 Service 若使用 `init()`，除非文档化例外，**必须**先 **`super.init()`** 再写业务种子（菜单/多语言；**`docs/AI_STANDARDS.md` §13**）。
 
 ## 5. 交叉请求（少数例外）
 

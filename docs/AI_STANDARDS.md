@@ -522,6 +522,18 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 
 - **本实体 Service**：须 **`extends ModuleService`**（或 **`EncryptModuleService`**），是该实体**业务逻辑唯一落点**（§2.1）；通过继承链 **`baseMapper`** 访问本实体持久化，**禁止**再 **`@Autowired`** 本实体 **Dao**（避免与基类重复入口）。需日志时类上 **`@Slf4j`**。
 
+- **`init()` 必须先 `super.init()`（硬性，除非文档化例外）**：实体对应 `*Service` 若覆写 **`init()`**（含种子数据、`InitFactory.Init`），**必须**在方法内调用 **`super.init()`**，以便 `ModuleService` 完成菜单 / 多语言等框架初始化；自定义种子、回填写在 **`super.init()` 之后**。  
+  - **正确**：
+    ```java
+    @Override
+    public void init() {
+        super.init();
+        seedMissingBuiltins(); // 或 try/catch 包裹业务种子
+    }
+    ```
+  - **禁止**：只写业务种子、空 `init()`、或提前 `return` 导致从未调用 `super.init()`（锁竞争等提前返回须发生在 `super.init()` **之后**）。  
+  - **例外（须注释说明原因）**：实体故意无 Autumn `@Table`、共用他模块表且调用 `super.init()` 会 NPE；或框架级引导类（如 `SysConfigService`）自管 bootstrap、不能套默认菜单初始化。例外须在方法旁写清理由，**不得**默认空覆写。
+
 - **跨实体访问（硬性）**：**禁止**在 Service 中注入**其他实体的 Dao**；**必须**注入对方 **Service**。Facade / 编排层同样**禁止**直连任何 Dao。
 
 ## 13.1 缓存 `@Cache`（摘要硬约束）
@@ -611,9 +623,10 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 1. **命名**：`*Entity` 去掉后缀后 **≥2 个单词**；**无**模块/表前缀进类名；表名 = `{module}_` + 蛇形短名；Dao/Service/ControllerGen 与实体短名一致（§9、`AI_BOOT` §3.2）。  
 2. **索引**：查询谓词列已 `@Index` / `@Indexes`；`isUnique` 未叠 `@Index`；单列在字段上、组合在类上（§10.2）。  
 3. **分层**：实体业务只在对应 `*Service`（`ModuleService`）；Controller / Facade **未**引用 Dao；Controller **无**状态机与松散 Map 拼装（§2.1、§13）。  
-4. **对外 / 手写 Rest API**：`POST /{module}/api/v1/{action}`（或已登记子路径 / 运维 Facade）；body 为 **`Request<*Request>` / `Response<*VO>`**（CA 回调可裸 `*Request`）；**禁止** `Map`/`JSONObject`/`Object`/`Entity` 作契约 `T`；回调同样类型化（§4）。  
-5. **注释**：`comment` 为 `短标题:说明`，短标题 2～8 且字段间互异（§10.1）。  
-6. **其它**：无常规 DDL `.sql`；Dao 仅 Provider；对外写接口鉴权非 blanket anon；生成物无特有逻辑（§8、§11、§12）。
+4. **`init()`**：实体 `*Service` 若覆写 `init()`，须含 **`super.init()`**（文档化例外除外）（§13）。  
+5. **对外 / 手写 Rest API**：`POST /{module}/api/v1/{action}`（或已登记子路径 / 运维 Facade）；body 为 **`Request<*Request>` / `Response<*VO>`**（CA 回调可裸 `*Request`）；**禁止** `Map`/`JSONObject`/`Object`/`Entity` 作契约 `T`；回调同样类型化（§4）。  
+6. **注释**：`comment` 为 `短标题:说明`，短标题 2～8 且字段间互异（§10.1）。  
+7. **其它**：无常规 DDL `.sql`；Dao 仅 Provider；对外写接口鉴权非 blanket anon；生成物无特有逻辑（§8、§11、§12）。
 
 未通过任一项：**先改代码再结束**；不得以「历史兼容」 internally 绕过，除非任务明示并登记产品/协议例外。
 
@@ -633,6 +646,7 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 | 双键模型、`UuidBased` / `SnowBased` / **`UserBased`** / `AutoIdService` | **§10.4**、**`docs/AI_DUAL_KEY.md` §3～§4**；SQL 见 **`docs/AI_DATABASE.md` §1.1** |
 | Lombok 实体 / `@Slf4j` | **§2.0**、**`docs/AI_CODE_STYLE.md` §5.1 / §8** |
 | 实体业务必须落对应 Service | **§2.1**、**`docs/AI_SERVICE_COHESION.md`** |
+| 实体 Service 覆写 `init()` 须 `super.init()` | **§13**、**`docs/AI_MAP.md` §2.7** |
 | 对内路径 / 对外 URL / 契约与校验 / 禁 Map | **§3、§4** |
 | 实体 ≥2 词、表前缀不进类名 | **§9**、`AI_BOOT` §3.2 |
 | 默认合规；触发词=纠偏自检 | **§16** |

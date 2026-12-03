@@ -238,6 +238,10 @@ public class DemoJob implements LoopJob.OneMinute {
   - 自动菜单与多语言初始化：`init()` 会调用 `sysMenuService.put(...)` 和 `language.put(...)`。
   - 自动解析模块信息：根据实体 `@Table(module/prefix/value)` 解析模块、前缀、菜单 key。
   - 约定优于配置：生成模块时，默认可通过实体命名与注解推导菜单、语言、权限基础项。
+- **覆写 `init()` 硬约束（与 `docs/AI_STANDARDS.md` §13 一致）**：
+  - 实体 `*Service` 若覆写 `init()`（种子、回填、`InitFactory.Init`），**必须**先调用 **`super.init()`**，再写业务初始化；否则菜单/多语言不会注册。
+  - 提前 `return`（如分布式锁未抢到）只能出现在 `super.init()` **之后**。
+  - **例外**须注释说明（无 `@Table` 共用他表会 NPE、或 `SysConfigService` 等框架引导类）；禁止默认空 `init()`  silently 跳过基类。
 - `BaseCacheService` 默认可用能力（无需重复封装）：
   - 单值缓存：`getCache(...) / putCache(...) / removeCache(...) / clearCache(...)`。
   - 列表缓存：`getListCache(...) / putListCache(...) / removeListCache(...) / clearListCache(...)`。
@@ -260,6 +264,7 @@ public class DemoJob implements LoopJob.OneMinute {
   - **秒级 / ≤1min `onXxx`**：只做内存投递与轻量本机清理；DB/文件/Redis 与耗时业务走 `TagTaskExecutor` + 内存队列 drain（`docs/AI_ASYNC_TASK.md` §4.1）。
 - 给 AI 的硬约束：
   - 新建 Service 时默认继承 `ModuleService`，禁止绕开继承链重复实现缓存/队列/分页/菜单语言初始化。
+  - 覆写 `init()` 时必须 `super.init()`（例外见上条 / STANDARDS §13）。
   - 需要缓存时，先选 `getCache/getListCache/getShareCache` 体系；需要异步时，先选 `BaseQueueService` 体系。
   - 需要周期任务时，先让当前 Service `implements LoopJob.*`，不要先设计新的调度器或线程轮询器。
 
@@ -271,7 +276,13 @@ public class DemoJob implements LoopJob.OneMinute {
 
 ```java
 @Service
-public class DemoService extends ModuleService<DemoDao, DemoEntity> implements LoopJob.OneMinute {
+public class DemoService extends ModuleService<DemoDao, DemoEntity> implements LoopJob.OneMinute, InitFactory.Init {
+
+    @Override
+    public void init() {
+        super.init(); // 必须：菜单 / 多语言
+        // seedMissingBuiltins(); // 业务种子写在之后
+    }
 
     @Override
     public boolean onQueueMessage(DemoEntity entity) {

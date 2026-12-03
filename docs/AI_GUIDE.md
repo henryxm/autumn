@@ -65,7 +65,7 @@
 - **实体与库表**：注解建表、禁常规 DDL（§8）；表前缀不进类名（§9）；**短标题 2～8 + `:`**（§10.1）；索引/双键/字段加密见 §10.2～§10.5；触结构变更/新外键/新开放 API 须对齐双键。
 - **生成层**：**`docs/AI_STANDARDS.md` §11.0**（可替换 · 禁特有逻辑 · 空壳除外）；未 ZIP 可预演模板 Gen（§11.2）；禁 AI 写 list/Pages。
 - **SQL**：新代码 **Provider**（§12）；多库见 `docs/AI_POSTGRESQL.md`。
-- **调用链**：**任何外部位置禁止直接引用 Dao**；对外只经 **Service**（Service 持有 Dao / `baseMapper`）。Controller / Facade / 他域 Service 等**只注入 Service**（§13）。
+- **调用链**：**任何外部位置禁止直接引用 Dao**；对外只经 **Service**（Service 持有 Dao / `baseMapper`）。Controller / Facade / 他域 Service 等**只注入 Service**（§13）。实体 Service 覆写 **`init()`** 须 **`super.init()`**（除非文档化例外）。
 - **资源**：**`statics/`** 公共静态、匿名可访问、优先复用框架资源；新后台页放模块 **`pages`**；**`site/*Site`** 字段上 **`@PageAware(login=false)`**（匿名）或 **`login=true`**（需登录）注册 SPM 路径（§14）。
 
 ## 3.3 代码生成流程与三步开发（详细）

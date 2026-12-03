@@ -42,7 +42,7 @@ public class SysCategoryService extends ModuleService<SysCategoryDao, SysCategor
 
     @Override
     public void init() {
-        language.put(getLanguageItemsInternal(), getLanguageItems(), getLanguageList());
+        super.init();
         for (CategoryHandler categoryHandler : categoryHandlerList) {
             put(categoryHandler.getCategoryItems());
         }

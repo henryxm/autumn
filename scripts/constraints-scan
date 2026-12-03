@@ -321,6 +321,38 @@ scan_group_c() {
   fi
   rm -f "${tmp}"
   print_group_summary "C1" "${n}"
+
+  subsection "C2 ModuleService 覆写 init 须 super.init()" \
+    "实体 *Service 覆写 init() 时必须调用 super.init()（AI_STANDARDS §13）。已知例外：SysConfigService、无 @Table 的共用表 Service（须注释说明）。"
+  local n2=0
+  local tmp2
+  tmp2="$(mktemp)"
+  find "${ROOT}" \( -path '*/target' -o -path '*/.git' \) -prune -o \
+    -name '*Service.java' -print 2>/dev/null |
+    while IFS= read -r sf; do
+      if ! rg -q 'extends (ModuleService|EncryptModuleService)' "${sf}" 2>/dev/null; then
+        continue
+      fi
+      if ! rg -q 'void init\(\)' "${sf}" 2>/dev/null; then
+        continue
+      fi
+      if rg -q 'super\.init\(\)' "${sf}" 2>/dev/null; then
+        continue
+      fi
+      # 已知框架 / 文档化例外（文件名）
+      case "$(basename "${sf}")" in
+        SysConfigService.java|ImImageAuditService.java|ImImageAuditRefService.java) continue ;;
+      esac
+      echo "${sf}"
+    done >"${tmp2}"
+  if [[ -s "${tmp2}" ]]; then
+    cat "${tmp2}"
+    n2="$(wc -l <"${tmp2}" | tr -d ' ')"
+  else
+    echo "${C_DIM}(无命中)${C_RST}"
+  fi
+  rm -f "${tmp2}"
+  print_group_summary "C2" "${n2}"
 }
 
 # =====================================================================

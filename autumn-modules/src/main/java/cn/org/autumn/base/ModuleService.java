@@ -18,6 +18,9 @@ import org.springframework.beans.factory.annotation.Autowired;
  * <p>
  * 实体含 {@code @FieldEncrypt} 时改继承 {@link EncryptModuleService}，本类 CRUD 无加解密开销。
  * 概念说明见 {@code docs/AI_FIELD_ENCRYPT.md} §0。
+ * <p>
+ * 子类若覆写 {@link #init()}，除非文档化例外，必须先调用 {@code super.init()}，
+ * 再写种子/回填（见 {@code docs/AI_STANDARDS.md} §13）。
  *
  * @param <M>
  * @param <T>
