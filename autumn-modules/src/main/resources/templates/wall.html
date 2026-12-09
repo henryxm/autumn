@@ -1953,19 +1953,30 @@ $(function(){
 
     $('#addAdminWhiteBtn').click(function(){
         var ip = $.trim($('#addAdminWhiteIp').val());
-        if(ip) {
-            wallPost(__CTX + '/wall/api/ipadminwhite/add', {ip: ip}, function(res){
-                if(res.success){
-                    msg('已添加管理IP', 'success');
-                    $('#addAdminWhiteIp').val('');
-                }else{
-                    msg('添加管理IP失败', 'error');
-                }
-                loadAdminWhiteList();
-            }, function(){
-                msg('添加管理IP失败', 'error');
-            });
+        if(!ip) return;
+        var remoteOrCidr = !currentIp || ip !== currentIp || ip.indexOf('/') >= 0;
+        var headers = {};
+        if (remoteOrCidr) {
+            var secret = window.prompt('添加异地/网段管理 IP 须运维临时安全密码（clearToken）');
+            if (secret == null) return;
+            secret = $.trim(secret);
+            if (!secret) {
+                msg('请输入 clearToken', 'warn');
+                return;
+            }
+            headers = {'x-clear-authentication': secret};
         }
+        wallPost(__CTX + '/wall/api/ipadminwhite/add', {ip: ip}, function(res){
+            if(res.success){
+                msg('已添加管理IP', 'success');
+                $('#addAdminWhiteIp').val('');
+            }else{
+                msg('添加管理IP失败', 'error');
+            }
+            loadAdminWhiteList();
+        }, function(){
+            msg('添加管理IP失败', 'error');
+        }, headers);
     });
 
     $('#adminBootstrapBtn').click(function(){

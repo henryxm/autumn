@@ -125,7 +125,7 @@ reset / wall opscert/reset (T4，不依赖 ops session)
 | 20 | `/gate/get` | T3 | session | — | `adminIpEnable`/`discoverEnabled`/`clearTokenConfigured`（布尔，**非明文**） | 低中 | **必须会话**；禁止下发 clearToken 明文 |
 | 21 | `/runtime/snapshot` | T3 | session | — | 主机/磁盘/库/路径/防火墙样本/Redis/访问量等 | **高** | **必须会话**；禁止降到 Probe |
 | 22 | `/gate/verifyClearToken` | T3 | session + `assertClearToken` | — | `valid` | 低（可爆破） | 会话 + 正确令牌 |
-| 23 | `/gate/setClearToken` | T3 | session | **禁止首次铸造**（须 Web 超管先配）；已配置须 `oldClearToken`；新令牌≥16 | `clearTokenConfigured`/`changed` | 中 | **必须会话**；打断 OpsEnroll→reveal 链；见 §4.5 |
+| 23 | `/gate/setClearToken` | T3 | session | **禁止首次铸造**（须 Web 超管先配）；已配置须 `oldClearToken`；新令牌≥4 | `clearTokenConfigured`/`changed` | 中 | **必须会话**；打断 OpsEnroll→reveal 链；见 §4.5 |
 | 24 | `/gate/setAdminIpEnable` | T3 | session | `enable=false` 须 clearToken | `adminIpEnable` | 高 | 关校验 = 会话 + clearToken |
 | 24b | `/gate/setDiscoverEnabled` | T3 | session | body.`enable`；**不要求** clearToken | `discoverEnabled` | 低中 | 会话即可开关公开发现页 |
 | 25 | `/cert/list` | T3 | session | — | 设备 `certId`/label/revoked/时间/`self`/`activeCount` | 中 | **必须会话** |
@@ -189,7 +189,7 @@ reset / wall opscert/reset (T4，不依赖 ops session)
 | Wall/Shield 仍拦 ops | 未 bypass | **文档标明**；黑名单自救可能失败 → 后续评估将 `/ops/api/v1/**` 加入旁路或对有效 Session 放行 |
 | 无 Redis 多节点会话 | 内存会话 | 需 LB 粘性；入驻验密不依赖粘性 |
 | 持 session 设备失窃 | 可改名单/发认领码/拉 runtime | 吊销证、短会话 TTL；运维设备须保护 |
-| 首次 `setClearToken` 抢注 | **已加固**：运维会话禁止首次写入；须 Web 超管先配；轮换≥16 + 常量时间/锁定 | 已关闭 OpsEnroll→自设 clearToken→`admin-bootstrap/reveal` 链 |
+| 首次 `setClearToken` 抢注 | **已加固**：运维会话禁止首次写入；须 Web 超管先配；轮换≥4 + 常量时间；失败次数×时间递增锁定（5 次起锁，1m 倍增至 1h） | 已关闭 OpsEnroll→自设 clearToken→`admin-bootstrap/reveal` 链 |
 | 一期 body 明文 | 依赖 TLS | **接受**于内网/HTTPS；公网必须 TLS |
 ## 5. 完整交互时序
 
@@ -250,7 +250,7 @@ UPDATE sys_config SET param_value = '{}' WHERE param_key = 'SECURITY_OPS_CERT_CO
 - [ ] 吊销最后一张有效证响应 `lastCert=true`
 - [ ] `/rsa/api/v1` 与账号密码登录回归
 - [ ] wall bootstrap / clearToken 解锁仍可用
-- [ ] `gate/setClearToken`：未配置时运维会话 **403**；已配置须 `oldClearToken` 且新令牌≥16
+- [ ] `gate/setClearToken`：未配置时运维会话 **403**；已配置须 `oldClearToken` 且新令牌≥4
 - [ ] 超管 Cookie **alone** 调 `adminip/list` → **401**（缺 `X-Ops-Session`）
 - [ ] 生产已配 `autumn.client-ip.trusted-proxies` + Nginx 覆盖 XFF；多域名已配 `corsAllowedOrigins`
 - [ ] （现状记录）客户端 IP 在用户黑名单时：`/ops/api/v1/probe` 与 session 是否被 Wall 拦截（见 §4.5）

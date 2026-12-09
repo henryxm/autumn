@@ -655,7 +655,7 @@ public class OpsApiController {
      * 运维 App 轮换清除确认令牌（不下发明文）。
      * <ul>
      *   <li>服务端尚未配置：<strong>拒绝</strong>（须由 Web 超管在安全配置中首次写入，防止 OpsEnroll→自设令牌→reveal）</li>
-     *   <li>已配置：须提供正确 {@code oldClearToken}，再写入新 {@code clearToken}（长度≥16）</li>
+     *   <li>已配置：须提供正确 {@code oldClearToken}，再写入新 {@code clearToken}（长度≥4）</li>
      * </ul>
      */
     @PostMapping("/gate/setClearToken")

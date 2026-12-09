@@ -357,7 +357,7 @@
 - [ ] **install 向导**：`autumn.install.mode=true` 时可无管理 IP；切面织入 install 包但不强制 IP（首装无白名单）  
 - [ ] **`firewall.html`**：非超管不得改 `WallDefault`；`white=false` 须 clearToken  
 - [ ] gen CRUD：非超管调 `*.controller.gen.*` → 403；`adminIpEnable=true` 时管理 IP 未加白亦 403；**usr/safe/bot/qrc**（及 SPI `selfGenModules`）一般不强制超管；**例外** `SENSITIVE_SELF_GEN_CONTROLLERS`（UserProfile/LoginLog/Robot*/ScanTicket/ClientGrant/Token/PIN 等全表）强制超管+管理 IP；secret/Token JSON `WRITE_ONLY`  
-- [ ] **clearToken**：长度≥16；常量时间比较+失败锁定；运维 App **不可首次铸造**（须 Web 超管配置）；`/sys/ops/admin-bootstrap/reveal` 另须运维会话或超管 Session  
+- [ ] **clearToken**：长度≥4（上限 256）；常量时间比较；失败次数×时间递增锁定（窗口内 5 次错起锁，1m→2m→4m…上限 1h；锁期 429；成功清零）；运维 App **不可首次铸造**（须 Web 超管配置）；`/sys/ops/admin-bootstrap/reveal` 另须运维会话或超管 Session  
 - [ ] **Shield#test**：仅 403 探测，不再 `put` 护盾放行集  
 - [ ] **CSRF**：假长 `Token`/`Bearer` 头**不能**豁免；仅校验通过的用户 Token / OAuth access / `rbt_` 豁免；`/qrc/scanticket/web/**` 与 `/client/oauth2/qrc/web/**` 豁免（登录扫码）；未登录拉 `/sys/session/self/csrf` 的 401 **不**表示扫码坏了  
 - [ ] **OAuth token**：authorization_code / refresh_token 须 `TokenStore.clientId` 匹配当前 `client_id`；**空 clientId 存量票**在密钥已校验时允许兑换并补写归属  

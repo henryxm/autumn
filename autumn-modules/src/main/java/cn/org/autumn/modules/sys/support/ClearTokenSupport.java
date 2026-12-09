@@ -11,14 +11,33 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * clearToken / 临时安全密码：常量时间比较、最短长度、失败锁定。
+ * clearToken / 临时安全密码：常量时间比较、最短长度、失败次数×时间递增锁定。
+ *
+ * <h3>防暴破算法（按 {@code clientKey}，通常为通道前缀 + IP）</h3>
+ * <ul>
+ *   <li><b>免费试错</b>：统计窗口内连续错误未达 {@link #FREE_ATTEMPTS} 时不锁定</li>
+ *   <li><b>统计窗口</b>：距上次失败超过 {@link #WINDOW_MS} 则清零计数，开启新窗口</li>
+ *   <li><b>递增锁定</b>：达到免费次数后每次再失败锁定，时长
+ *       {@code min(LOCK_BASE_MS × 2^(failures - FREE_ATTEMPTS), LOCK_MAX_MS)}
+ *       （第 5 次错锁 1 分钟，第 6 次 2 分钟，第 7 次 4 分钟…上限 1 小时）</li>
+ *   <li><b>锁期内</b>：直接 429，文案含剩余秒数；不计额外失败</li>
+ *   <li><b>锁到期</b>：不自动清零失败次数（防突发重试立刻打满），下一次错误继续升级锁定</li>
+ *   <li><b>成功</b>：立即清除该 key 全部状态</li>
+ * </ul>
  */
 public final class ClearTokenSupport {
 
-    public static final int MIN_LENGTH = 16;
+    public static final int MIN_LENGTH = 4;
     public static final int MAX_LENGTH = 256;
-    private static final int MAX_FAILURES = 8;
-    private static final long LOCK_MS = 15 * 60 * 1000L;
+
+    /** 窗口内允许的错误次数；达到该次数即开始锁定。 */
+    public static final int FREE_ATTEMPTS = 5;
+    /** 失败统计窗口（毫秒）；超时无失败则计数清零。 */
+    public static final long WINDOW_MS = 15 * 60 * 1000L;
+    /** 首次触发锁定的基础时长（毫秒）。 */
+    public static final long LOCK_BASE_MS = 60 * 1000L;
+    /** 单次锁定时长上限（毫秒）。 */
+    public static final long LOCK_MAX_MS = 60 * 60 * 1000L;
 
     private static final ConcurrentHashMap<String, FailureWindow> FAILURES = new ConcurrentHashMap<>();
 
@@ -38,7 +57,7 @@ public final class ClearTokenSupport {
     }
 
     /**
-     * 常量时间比较；失败累计锁定。{@code clientKey} 建议为 IP 或 session 标识。
+     * 常量时间比较；失败按次数×时间递增锁定。{@code clientKey} 建议为通道前缀 + IP。
      *
      * @return true 匹配成功
      */
@@ -57,7 +76,15 @@ public final class ClearTokenSupport {
         if (StringUtils.isBlank(configured)) {
             throw new AException("清除确认令牌未配置", 403);
         }
-        if (StringUtils.isBlank(provided) || !matches(configured, provided, clientKey)) {
+        assertNotLocked(clientKey);
+        if (StringUtils.isBlank(provided)) {
+            recordFailure(clientKey);
+            assertNotLocked(clientKey);
+            throw new AException("清除确认令牌不正确", 403);
+        }
+        if (!matches(configured, provided, clientKey)) {
+            // 本次失败可能刚触发锁定：优先返回 429，避免调用方立刻再试
+            assertNotLocked(clientKey);
             throw new AException("清除确认令牌不正确", 403);
         }
     }
@@ -72,11 +99,30 @@ public final class ClearTokenSupport {
     }
 
     public static void assertNotLocked(String clientKey) {
+        long remainSec = remainingLockSeconds(clientKey);
+        if (remainSec > 0) {
+            throw new AException("尝试次数过多，请 " + remainSec + " 秒后再试", 429);
+        }
+    }
+
+    /** 剩余锁定秒数；未锁定返回 0。 */
+    public static long remainingLockSeconds(String clientKey) {
         String key = StringUtils.defaultIfBlank(clientKey, "-");
         FailureWindow w = FAILURES.get(key);
-        if (w != null && w.lockedUntilMs > System.currentTimeMillis()) {
-            throw new AException("尝试次数过多，请稍后再试", 429);
+        if (w == null) {
+            return 0L;
         }
+        long remainMs = w.lockedUntilMs - System.currentTimeMillis();
+        if (remainMs <= 0L) {
+            return 0L;
+        }
+        return Math.max(1L, (remainMs + 999L) / 1000L);
+    }
+
+    /** 当前窗口内已累计失败次数（测试/诊断用）。 */
+    public static int failureCount(String clientKey) {
+        FailureWindow w = FAILURES.get(StringUtils.defaultIfBlank(clientKey, "-"));
+        return w == null ? 0 : w.failures.get();
     }
 
     public static void clearFailures(String clientKey) {
@@ -88,6 +134,25 @@ public final class ClearTokenSupport {
         FAILURES.clear();
     }
 
+    /**
+     * 计算第 {@code failureCount} 次失败应施加的锁定时长。
+     * {@code failureCount < FREE_ATTEMPTS} 时返回 0（不锁）。
+     */
+    public static long lockDurationMsForFailureCount(int failureCount) {
+        if (failureCount < FREE_ATTEMPTS) {
+            return 0L;
+        }
+        int stage = failureCount - FREE_ATTEMPTS;
+        long duration = LOCK_BASE_MS;
+        for (int i = 0; i < stage; i++) {
+            if (duration >= LOCK_MAX_MS / 2) {
+                return LOCK_MAX_MS;
+            }
+            duration *= 2L;
+        }
+        return Math.min(duration, LOCK_MAX_MS);
+    }
+
     private static void recordFailure(String clientKey) {
         String key = StringUtils.defaultIfBlank(clientKey, "-");
         long now = System.currentTimeMillis();
@@ -95,15 +160,17 @@ public final class ClearTokenSupport {
         FAILURES.compute(key, (k, prev) -> {
             FailureWindow w = prev == null ? new FailureWindow() : prev;
             if (w.lockedUntilMs > now) {
+                // 锁期内不计额外失败，避免无意义堆叠
                 return w;
             }
-            if (now - w.windowStartMs > LOCK_MS) {
-                w.windowStartMs = now;
+            if (w.lastFailureMs > 0L && now - w.lastFailureMs > WINDOW_MS) {
                 w.failures.set(0);
             }
             int n = w.failures.incrementAndGet();
-            if (n >= MAX_FAILURES) {
-                w.lockedUntilMs = now + LOCK_MS;
+            w.lastFailureMs = now;
+            long lockMs = lockDurationMsForFailureCount(n);
+            if (lockMs > 0L) {
+                w.lockedUntilMs = now + lockMs;
             }
             return w;
         });
@@ -116,7 +183,9 @@ public final class ClearTokenSupport {
         Iterator<Map.Entry<String, FailureWindow>> it = FAILURES.entrySet().iterator();
         while (it.hasNext()) {
             FailureWindow w = it.next().getValue();
-            if (w.lockedUntilMs < now && now - w.windowStartMs > LOCK_MS * 2) {
+            boolean unlocked = w.lockedUntilMs < now;
+            boolean stale = w.lastFailureMs > 0L && now - w.lastFailureMs > WINDOW_MS * 2;
+            if (unlocked && stale) {
                 it.remove();
             }
         }
@@ -124,7 +193,7 @@ public final class ClearTokenSupport {
 
     private static final class FailureWindow {
         final AtomicInteger failures = new AtomicInteger();
-        volatile long windowStartMs = System.currentTimeMillis();
+        volatile long lastFailureMs;
         volatile long lockedUntilMs;
     }
 }
