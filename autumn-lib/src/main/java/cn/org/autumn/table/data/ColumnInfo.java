@@ -272,11 +272,14 @@ public class ColumnInfo {
         if (this.decimalLength < 0) {
             this.decimalLength = 0;
         }
-        // 主键或唯一键时设置必须不为null
-        if (column.isKey() || column.isUnique())
+        // 主键必须非空。唯一键默认非空；uniqueAllowNull=true 时保留可空（多行 NULL 不撞 UNIQUE）。
+        if (column.isKey()) {
             this.isNull = false;
-        else
+        } else if (column.isUnique() && !column.uniqueAllowNull()) {
+            this.isNull = false;
+        } else {
             this.isNull = column.isNull();
+        }
         this.isKey = column.isKey();
         this.isAutoIncrement = column.isAutoIncrement();
         this.defaultValue = column.defaultValue();

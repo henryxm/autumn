@@ -85,10 +85,20 @@ public @interface Column{
 	 * 是否是唯一，默认 false。
 	 * <p>与同字段上的 {@link cn.org.autumn.table.annotation.Index} 同时存在时，以本属性为准：{@code isUnique=true}
 	 * 时字段级 {@code @Index} 会被 {@link cn.org.autumn.table.data.TableInfo} 忽略，并打日志提示删除冗余 {@code @Index}。
+	 * <p>默认唯一列会落成 {@code NOT NULL}；可选别名等「可空唯一」场景须同时 {@link #uniqueAllowNull()}{@code = true}
+	 *（MySQL 多行 {@code NULL} 不冲突；勿用空串占位）。
 	 *
 	 * @return 是否是唯一，默认false
 	 */
 	public boolean isUnique() default false;
+
+	/**
+	 * 可空唯一：仅当 {@link #isUnique()} 为 true 时生效。
+	 * <p>为 true 时列允许 {@code NULL}（多行 NULL 不撞 UNIQUE）；为 false（默认）时唯一列强制 {@code NOT NULL}（兼容历史业务主键）。
+	 *
+	 * @return 是否允许唯一列为空，默认 false
+	 */
+	public boolean uniqueAllowNull() default false;
 
 	/**
 	 * 字段注释（会写入库表 COMMENT 与生成实体注解）。

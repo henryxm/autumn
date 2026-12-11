@@ -657,6 +657,7 @@ autumn.table.index:
 | 超长 URL 无前缀进组合 | 键长失败或隐式截断风险；启动粗估 WARN（§7.4） |
 | 单索引 &gt;16 列 / 表索引暴增 / 重复列 / 错列名 | 预检 skipEmit 或 ADD 失败 WARN；应改注解 |
 | `isUnique` 且 `defaultValue=""` / `''`（多行空串） | UNIQUE 落库失败；改非空唯一值或普通 `@Index`（可空 + NULL 通常无妨） |
+| 可选别名等「可空唯一」却未标 `uniqueAllowNull=true` | 启动对已有 NULL 行 `MODIFY … NOT NULL` 失败（`Invalid use of NULL value`）；须 `@Column(isUnique=true, uniqueAllowNull=true)` |
 | 无主查询的「预防性」十几个组合 | 写放大、重建慢 |
 | 靠改 `@Index(name)`「制造」索引重建 | 现已指纹配对 + RENAME，无意义且噪音大 |
 | 在 Dao 上幻想索引（无 `IndexedSelect`、无 `@Index` 标记） | 框架不识别 |
