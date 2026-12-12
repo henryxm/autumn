@@ -489,7 +489,7 @@ public class DemoService extends ModuleService<DemoDao, DemoEntity> implements L
 ## 4. 开发决策规则（给 AI 的硬约束）
 
 - **应用层纪律**（**实体业务必须落对应 Service**、Lombok **`@Getter`/`@Setter` + `@Slf4j`**、薄 Controller、内外 API、生成空壳、**禁止生产 `@Scheduled`**、**新接口不得 `@RequiresPermissions`**、FTL）：以 **`docs/AI_STANDARDS.md`** 全文为准。
-- **对外 API（硬性）**：独立 Api Controller；**新**接口 `POST /{module}/api/v1/{action}`；入参 `*Request`、出参 `*VO`；`@Valid`；`T` 禁止 Map/Entity；新接口默认非 Compatible（`docs/AI_STANDARDS.md` §4）。
+- **对外 API（硬性）**：独立 Api Controller；**新**接口 `POST /{module}/api/v1/{action}`；入参 `*Request`、出参业务名或 `*Result`（**禁止**新 `*VO`/`*DTO`）；`@Valid`；`T` 禁止 Map/Entity；新接口默认非 Compatible（`docs/AI_STANDARDS.md` §4）。
 - **对内路径（硬性）**：实体 Controller `@RequestMapping("{module}/{entitylower}")` 且 `extends *ControllerGen`（§3）。
 - **新增接口禁止**在 Controller 上使用 **`@RequiresPermissions`**（该注解保留给代码生成/后台管理语义）；普通用户可访问接口用**登录态**鉴权（`docs/AI_STANDARDS.md` §6）。
 - **FreeMarker 页面**：避免与 FTL 冲突；条件等可用 **`<!-- -->`** 包裹以保持 HTML 规范；**`<script>`** 内 FTL 插值须保证渲染后 JS 合法；无法避免冲突时用 **`<#noparse>`**（`docs/AI_STANDARDS.md` §7）。

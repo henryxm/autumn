@@ -58,7 +58,7 @@
 
 - **高内聚、低耦合**：**与实体相关的业务逻辑必须在对应 `*Service`**（§2.1）；Controller 只编排；实体 **`@Getter`/`@Setter`**，日志 **`@Slf4j`**（§2.0）；子项目间优先接口/服务调用。
 - **对内管理端接口**：实体 **`*Controller extends *ControllerGen`**，`@RequestMapping("{module}/{entitylower}")`；不得与 gen **相同请求映射**；对内扩展写在该 Controller（**`docs/AI_STANDARDS.md` §3**）。
-- **对外 API**：独立 Controller；**新**接口 **`POST /{module}/api/v1/{action}`**；入参 `*Request`、出参 `*VO`；`@Valid`；**`T` 禁止 Map/Entity**；历史 URL 不动（§4）。
+- **对外 API**：独立 Controller；**新**接口 **`POST /{module}/api/v1/{action}`**；入参 `*Request`、出参业务名或 `*Result`（禁止新 `*VO`）；`@Valid`；**`T` 禁止 Map/Entity**；历史 URL 不动（§4）。
 - **定时任务**：生产 **禁止 `@Scheduled`**；`LoopJob` + `@JobMeta`（≤1min 须 `skipIfRunning` + `timeout`）或 `schedulejob` + cron。
 - **`@RequiresPermissions`**：新接口一律不用（例外须登记）；普通用户用登录态（§6）。
 - **FreeMarker 页面**：见 `docs/AI_STANDARDS.md` §7。

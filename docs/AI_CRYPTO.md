@@ -58,7 +58,7 @@
 ```java
 // 仅迁移清单中的存量兼容接口使用 Compatible*（见 docs/AI_STANDARDS.md §4）
 @PostMapping("/biz/api/v1/action")
-public CompatibleResponse<BizVO> action(@Valid @RequestBody(required = false) CompatibleRequest<BizRequest> request) {
+public CompatibleResponse<BizResult> action(@Valid @RequestBody(required = false) CompatibleRequest<BizRequest> request) {
     BizRequest data = request != null ? request.getData() : null;
     if (data == null) {
         return CompatibleResponse.error(BizCodes.INVALID_REQUEST, "非法请求");
@@ -70,7 +70,7 @@ public CompatibleResponse<BizVO> action(@Valid @RequestBody(required = false) Co
 ```java
 // 新对外接口默认形态（docs/AI_STANDARDS.md §4）
 @PostMapping("/demo/api/v1/action")
-public Response<DemoVO> action(@Valid @RequestBody Request<DemoRequest> request) {
+public Response<DemoResult> action(@Valid @RequestBody Request<DemoRequest> request) {
     DemoRequest data = request.getData();
     return Response.ok(service.action(data));
 }

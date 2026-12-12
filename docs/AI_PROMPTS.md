@@ -88,7 +88,7 @@
 ```md
 涉及 Autumn 加解密兼容改造时，请严格按以下约束实现：
 
-- 新对外接口默认 `Request<*Request>` / `Response<*VO>` + `@Valid`；`Compatible*` 仅迁移清单；**`T` 禁止** `Map`/`JSONObject`/`Object`/`*Entity`（**`docs/AI_STANDARDS.md` §4**）。
+- 新对外接口默认 `Request<*Request>` / `Response<出参模型>`（出参无后缀或 `*Result`，**禁止**新 `*VO`）+ `@Valid`；`Compatible*` 仅迁移清单；**`T` 禁止** `Map`/`JSONObject`/`Object`/`*Entity`（**`docs/AI_STANDARDS.md` §4**）。
 - 参数解析由 `EncryptArgumentResolver` 统一归一化：
   - 解密后是标准 `{"data": ...}` 时，取 `data` 写入 `CompatibleRequest.data`
   - 解密后是对象/数组/基础类型时，直接作为 `CompatibleRequest.data`

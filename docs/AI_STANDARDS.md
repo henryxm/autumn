@@ -16,7 +16,7 @@
 - **import**：除非类名冲突，**禁止**在业务代码中用全限定类名代替 `import`；见 **`docs/AI_CODE_STYLE.md` §7**。**PR CI**：`bash scripts/check-java-fqn`（白名单 `scripts/fqn-allowlist.txt`）。
 - **实体 Getter/Setter（硬性）**：表实体（`*Entity`）**必须**使用 Lombok **`@Getter` + `@Setter`**（与 **`Entity.java.vm`** / 现有实体一致），**禁止**手写 getter/setter。  
   - **不要**对表实体使用 **`@Data`**（避免生成基于可变字段的 `equals`/`hashCode`，干扰持久化与集合语义）。  
-  - 对外契约类（`*Request` / `*VO`）可用 **`@Getter`/`@Setter`** 或 **`@Data`**；新代码优先与同模块既有风格一致。
+  - 对外契约类（`*Request` / 出参业务名或 `*Result`）可用 **`@Getter`/`@Setter`** 或 **`@Data`**；新代码优先与同模块既有风格一致。
 - **日志（硬性）**：需要打日志的类（Service / Controller / Component 等）**必须**使用 Lombok **`@Slf4j`**，通过 **`log`** 字段输出；**禁止**手动 `LoggerFactory.getLogger` / 手写 `Logger` 字段。  
   - `log.info` / `log.debug` 等**必须单行**，禁止把日志调用拆行；消息语言与其它细则见 **`docs/AI_CODE_STYLE.md` §8**。  
   - **级别语义**：**`info`** = 业务里程碑（**禁止**堆栈与 PII）；**`debug`** = 排障细节（**禁止**密码/令牌明文）；**`warn`** = 可恢复降级或预期内拒绝；**`error`** = 须跟进的失败。
@@ -92,18 +92,22 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 
 3. **统一请求响应模型（硬性）**：凡业务侧 **手写** `@RestController`（路径含 **`/{module}/api/v1/**`**，含 open / host；以及运维 Facade 如 `/{module}/…manage` 等**非**实体 `*ControllerGen` 路由），请求体与成功响应体**必须**类型化。  
    - **新接口默认**：业务 API 用 **`Request<T>` / `Response<T>`**。  
-   - **第三方 CA / Webhook 入站回调**：允许 **裸 `@RequestBody *Request`**（不强制外包 `Request<>`，因对端协议通常无 Autumn 信封），但仍须 **类型化模型** + 成功侧 **`Response<*VO>`**（或团队登记的固定 ACK）。  
+   - **第三方 CA / Webhook 入站回调**：允许 **裸 `@RequestBody *Request`**（不强制外包 `Request<>`，因对端协议通常无 Autumn 信封），但仍须 **类型化模型** + 成功侧 **`Response<出参模型>`**（或团队登记的固定 ACK）。  
    - **`CompatibleRequest` / `CompatibleResponse` + `@Endpoint(compatible=true)`** 仅允许用于**已登记迁移清单**中的存量兼容接口（见 `docs/AI_CRYPTO.md`、`docs/AI_MAP.md` §2.4）。  
    - **禁止** `@RequestBody Map<…>`、`Response<Map<…>>`、`Request<Map<…>>`、裸 `Map` 返回、用 `Map`/`HashMap` 现场拼装对外字段。  
    - **禁止**「先收 Map 再手工 `get("xxx")`」充当契约；第三方回调亦须定义 **`*Request` / 类型化 payload**，在 **Service** / Provider 内映射领域对象（嵌套 `data` 优先同结构嵌套对象；若对端「对象或 JSON 字符串」二态，允许用 **`JsonNode` 单字段**承接后**立即**反序列化为 `*Request`，**禁止**回退松散 `Map`）。  
    - **例外（窄）**：**仅**对内 Gen CRUD 的 `queryPage(Map params)` / `list(Map params)`（§3 / §11）允许 Map 查询参数；**不得**把该例外照搬到 `*/api/v1/**`、回调、Open API 或运维 Facade。
 
-4. **契约类命名（硬性）**：入参模型后缀 **`*Request`**；出参模型后缀 **`*VO`**。**禁止**新接口以 `*DTO` 同时充当入参与出参，或混用无约定后缀。
+4. **契约类命名（硬性）**：
+   - **入参**：后缀 **`*Request`**（如 `FeedListRequest`、`DemoRequest`）。
+   - **出参**：**禁止**新代码使用 **`*VO`** / **`*DTO`**。出参取业务含义名、**无技术后缀**（如 `FeedOpen`、`FeedCard`、`FeedGrant`、`DomainFeedBind`）；分页、列表聚合、多字段查询结果用 **`*Result`**（如 `FeedListResult`、`CatalogResult`）。
+   - **禁止**同一类型既当入参又当出参且靠 `*DTO` 糊名；入出参分型。
+   - **存量**：历史 `*VO` 类允许只读兼容；**新接口不得新增 `*VO`**；改到含 `*VO` 的文件时优先去掉 VO 后缀并修正引用（不要求一次性全仓清零）。
 
-5. **`Request` / `Response` 的业务载荷类型（硬性）**：泛型 **`T` 必须是**上述自定义类型化模型类（或 `List<*VO>` 等元素类型化集合）。  
+5. **`Request` / `Response` 的业务载荷类型（硬性）**：泛型 **`T` 必须是**上述自定义类型化模型类（或 `List<出参模型>` 等元素类型化集合）。  
    - **禁止**：`Map` / `Map<String,Object>` / `Map<String,String>` / `JSONObject` / `Object` / 原始 `String`（承载整段业务 JSON）/ 无界通配。  
    - **禁止**：把 **`*Entity` 直接作为对外契约的 `T`**（管理 Gen CRUD 对内接口除外，见 §3）。  
-   - **允许（窄）**：无结构字段的确认结果可用 **`Boolean` / `Integer` 等标量**（如「是否成功」）；一旦有 ≥2 个业务字段须升级为 `*VO`。  
+   - **允许（窄）**：无结构字段的确认结果可用 **`Boolean` / `Integer` 等标量**（如「是否成功」）；一旦有 ≥2 个业务字段须升级为类型化出参（无后缀或 `*Result`）。  
    - 参考：`docs/AI_ROBOT_API.md`（如 `RobotCreateRequest`）。
 
 6. **入参校验（硬性）**：JSON 对外接口使用 **`@Valid @RequestBody Request<*Request>`**（或 `CompatibleRequest` 迁移场景）；校验失败走全局异常或统一 `Response` 错误码，**禁止**在 Controller 内散落手写 null 判断替代 Bean Validation。
@@ -624,7 +628,7 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 2. **索引**：查询谓词列已 `@Index` / `@Indexes`；`isUnique` 未叠 `@Index`；单列在字段上、组合在类上（§10.2）。  
 3. **分层**：实体业务只在对应 `*Service`（`ModuleService`）；Controller / Facade **未**引用 Dao；Controller **无**状态机与松散 Map 拼装（§2.1、§13）。  
 4. **`init()`**：实体 `*Service` 若覆写 `init()`，须含 **`super.init()`**（文档化例外除外）（§13）。  
-5. **对外 / 手写 Rest API**：`POST /{module}/api/v1/{action}`（或已登记子路径 / 运维 Facade）；body 为 **`Request<*Request>` / `Response<*VO>`**（CA 回调可裸 `*Request`）；**禁止** `Map`/`JSONObject`/`Object`/`Entity` 作契约 `T`；回调同样类型化（§4）。  
+5. **对外 / 手写 Rest API**：`POST /{module}/api/v1/{action}`（或已登记子路径 / 运维 Facade）；body 为 **`Request<*Request>` / `Response<出参模型>`**（出参无 `*VO`；CA 回调可裸 `*Request`）；**禁止** `Map`/`JSONObject`/`Object`/`Entity` 作契约 `T`；回调同样类型化（§4）。  
 6. **注释**：`comment` 为 `短标题:说明`，短标题 2～8 且字段间互异（§10.1）。  
 7. **其它**：无常规 DDL `.sql`；Dao 仅 Provider；对外写接口鉴权非 blanket anon；生成物无特有逻辑（§8、§11、§12）。
 
