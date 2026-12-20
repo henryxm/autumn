@@ -92,6 +92,7 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 
 3. **统一请求响应模型（硬性）**：凡业务侧 **手写** `@RestController`（路径含 **`/{module}/api/v1/**`**，含 open / host；以及运维 Facade 如 `/{module}/…manage` 等**非**实体 `*ControllerGen` 路由），请求体与成功响应体**必须**类型化。  
    - **新接口默认**：业务 API 用 **`Request<T>` / `Response<T>`**。  
+   - **分页接口**：入参必须 **`Page<T>` / `UPage<T>`**，出参必须 **`Pages<T>` / `EPages<T,D>`**。字段、信封、响应 `size`（本页条数）与 `limit`（规范化请求页大小）、`total` 语义与 `PageBind` / `PageFill` 运行时见 **`docs/AI_PAGE.md`**。**禁止**自定义 `hasMore`、把 `page`/`size` 放进 `data`，或再发明分页壳。分析分页接口先对照 `Page.java` / `UPage.java` / `Pages.java` / `EPages.java`。  
    - **第三方 CA / Webhook 入站回调**：允许 **裸 `@RequestBody *Request`**（不强制外包 `Request<>`，因对端协议通常无 Autumn 信封），但仍须 **类型化模型** + 成功侧 **`Response<出参模型>`**（或团队登记的固定 ACK）。  
    - **`CompatibleRequest` / `CompatibleResponse` + `@Endpoint(compatible=true)`** 仅允许用于**已登记迁移清单**中的存量兼容接口（见 `docs/AI_CRYPTO.md`、`docs/AI_MAP.md` §2.4）。  
    - **禁止** `@RequestBody Map<…>`、`Response<Map<…>>`、`Request<Map<…>>`、裸 `Map` 返回、用 `Map`/`HashMap` 现场拼装对外字段。  
@@ -100,7 +101,7 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 
 4. **契约类命名（硬性）**：
    - **入参**：后缀 **`*Request`**（如 `FeedListRequest`、`DemoRequest`）。
-   - **出参**：**禁止**新代码使用 **`*VO`** / **`*DTO`**。出参取业务含义名、**无技术后缀**（如 `FeedOpen`、`FeedCard`、`FeedGrant`、`DomainFeedBind`）；分页、列表聚合、多字段查询结果用 **`*Result`**（如 `FeedListResult`、`CatalogResult`）。
+   - **出参**：**禁止**新代码使用 **`*VO`** / **`*DTO`**。出参取业务含义名、**无技术后缀**（如 `FeedOpen`、`FeedCard`、`FeedGrant`、`DomainFeedBind`）。**分页出参必须用 `Pages` / `EPages`**（见 `docs/AI_PAGE.md`），不得用 `*Result` 自定义分页壳。非分页的多字段查询结果可用 **`*Result`** 或业务名。  
    - **禁止**同一类型既当入参又当出参且靠 `*DTO` 糊名；入出参分型。
    - **存量**：历史 `*VO` 类允许只读兼容；**新接口不得新增 `*VO`**；改到含 `*VO` 的文件时优先去掉 VO 后缀并修正引用（不要求一次性全仓清零）。
 
@@ -628,7 +629,7 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 2. **索引**：查询谓词列已 `@Index` / `@Indexes`；`isUnique` 未叠 `@Index`；单列在字段上、组合在类上（§10.2）。  
 3. **分层**：实体业务只在对应 `*Service`（`ModuleService`）；Controller / Facade **未**引用 Dao；Controller **无**状态机与松散 Map 拼装（§2.1、§13）。  
 4. **`init()`**：实体 `*Service` 若覆写 `init()`，须含 **`super.init()`**（文档化例外除外）（§13）。  
-5. **对外 / 手写 Rest API**：`POST /{module}/api/v1/{action}`（或已登记子路径 / 运维 Facade）；body 为 **`Request<*Request>` / `Response<出参模型>`**（出参无 `*VO`；CA 回调可裸 `*Request`）；**禁止** `Map`/`JSONObject`/`Object`/`Entity` 作契约 `T`；回调同样类型化（§4）。  
+5. **对外 / 手写 Rest API**：`POST /{module}/api/v1/{action}`（或已登记子路径 / 运维 Facade）；body 为 **`Request<*Request>` / `Response<出参模型>`**（出参无 `*VO`；CA 回调可裸 `*Request`）；**分页** body 为 **`Page`/`UPage`**，出参 **`Pages`/`EPages`**（`docs/AI_PAGE.md`）；**禁止** `Map`/`JSONObject`/`Object`/`Entity` 作契约 `T`；回调同样类型化（§4）。  
 6. **注释**：`comment` 为 `短标题:说明`，短标题 2～8 且字段间互异（§10.1）。  
 7. **其它**：无常规 DDL `.sql`；Dao 仅 Provider；对外写接口鉴权非 blanket anon；生成物无特有逻辑（§8、§11、§12）。
 
@@ -652,6 +653,7 @@ public class ScopeDefinitionController extends ScopeDefinitionControllerGen {
 | 实体业务必须落对应 Service | **§2.1**、**`docs/AI_SERVICE_COHESION.md`** |
 | 实体 Service 覆写 `init()` 须 `super.init()` | **§13**、**`docs/AI_MAP.md` §2.7** |
 | 对内路径 / 对外 URL / 契约与校验 / 禁 Map | **§3、§4** |
+| 分页入参 `Page`/`UPage`、出参 `Pages`/`EPages` | **§4**、**`docs/AI_PAGE.md`** |
 | 实体 ≥2 词、表前缀不进类名 | **§9**、`AI_BOOT` §3.2 |
 | 默认合规；触发词=纠偏自检 | **§16** |
 | 生成可替换 / 禁特有逻辑 / 空壳除外 | **§11.0～§11.2**、`docs/AI_CODEGEN.md` |

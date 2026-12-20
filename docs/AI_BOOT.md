@@ -17,6 +17,7 @@
 
 - 接口：
   - 默认：`Request<T> -> Response<T>`
+  - 分页：`Page<T>` / `UPage<T>` → `Pages<T>` / `EPages<T,D>`（见 **`docs/AI_PAGE.md`**，禁止自定义分页契约）
   - 兼容：`CompatibleRequest<T> -> CompatibleResponse<T> + @Endpoint(compatible=true)`
 - 缓存：优先 `getCache/getListCache/getShareCache`，写后必须失效。
 - 队列：优先 `BaseQueueService`（发送、消费、重试、死信）。
