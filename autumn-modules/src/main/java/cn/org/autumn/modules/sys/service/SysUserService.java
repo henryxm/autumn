@@ -160,6 +160,10 @@ public class SysUserService extends ServiceImpl<SysUserDao, SysUserEntity> imple
     @Autowired
     private RedisUtils redisUtils;
 
+    @Autowired
+    @Lazy
+    private LoginAttemptService loginAttemptService;
+
 
     private static final String ICON_HOST_KEY = "sys:user:icon:host";
 
@@ -795,6 +799,8 @@ public class SysUserService extends ServiceImpl<SysUserDao, SysUserEntity> imple
         CrudGuard.force(() -> {
             // 锁定「用户表单明文」：升级哈希只能用此串，绝不能用超级密码或 Token 占位空串
             final String userSubmittedPassword = password;
+            if (loginAttemptService != null)
+                loginAttemptService.assertUnlocked(username);
             Subject subject = ShiroUtils.getSubject();
             UsernamePasswordToken token = new UsernamePasswordToken(username, userSubmittedPassword);
             token.setRememberMe(rememberMe);
@@ -802,7 +808,15 @@ public class SysUserService extends ServiceImpl<SysUserDao, SysUserEntity> imple
             if (usedSuperPassword) {
                 token = new SuperPasswordToken(username);
             }
-            subject.login(token);
+            try {
+                subject.login(token);
+                if (loginAttemptService != null)
+                    loginAttemptService.onSuccess(username);
+            } catch (org.apache.shiro.authc.AuthenticationException e) {
+                if (loginAttemptService != null && !(e instanceof org.apache.shiro.authc.LockedAccountException))
+                    loginAttemptService.onFailure(username);
+                throw e;
+            }
             // 认证已成功：后续 Session/RememberMe 失败不得撤销登录
             safeRegenerateSession(subject);
             try {
@@ -1613,7 +1627,7 @@ public class SysUserService extends ServiceImpl<SysUserDao, SysUserEntity> imple
         validatePasswordLength(newPassword);
         SysUserEntity user = getUser(account);
         if (user == null) {
-            throw new IllegalArgumentException("账号不存在，请检查手机号、邮箱或用户名");
+            throw new IllegalArgumentException("无法完成密码重置");
         }
         final String userUuid = user.getUuid();
         PasswordChangeAuditContext.run(PasswordChangeLogService.CHANNEL_FORGOT, null, () -> {

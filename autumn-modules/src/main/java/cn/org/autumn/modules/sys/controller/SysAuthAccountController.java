@@ -89,15 +89,7 @@ public class SysAuthAccountController {
         if (precondition != null) {
             return precondition;
         }
-        try {
-            sysUserService.resetPasswordByAccount(account, password);
-            return R.ok().put("data", SysAuthSupport.resolveLoginPagePath(request));
-        } catch (IllegalArgumentException e) {
-            return R.error(e.getMessage());
-        } catch (Exception e) {
-            log.error("Reset password failed: {}", e.getMessage());
-            return R.error("密码重置失败，请稍后重试");
-        }
+        return R.error("请使用站点验证码找回密码");
     }
 
     private R validateAccountForm(R featureGate, String account, String captcha, String password, String confirmPassword) {

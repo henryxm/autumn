@@ -122,11 +122,11 @@ public class SysLoginController {
                 SysAuthSupport.recordLoginProfile(userProfileService, userEntity.getUuid(), request);
             }
         } catch (UnknownAccountException e) {
-            return R.error(e.getMessage());
+            return R.error("账号或密码不正确");
         } catch (IncorrectCredentialsException e) {
             return R.error("账号或密码不正确");
         } catch (LockedAccountException e) {
-            return R.error("账号已被锁定,请联系管理员");
+            return R.error(StringUtils.defaultIfBlank(e.getMessage(), "账号已被锁定,请联系管理员"));
         } catch (AuthenticationException e) {
             return R.error("账户验证失败");
         }

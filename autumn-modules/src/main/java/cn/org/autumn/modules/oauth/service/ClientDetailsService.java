@@ -234,9 +234,7 @@ public class ClientDetailsService extends ModuleService<ClientDetailsDao, Client
         if (StringUtils.isBlank(clientSecret))
             return false;
         ClientDetailsEntity client = findByClientId(clientId);
-        if (client != null && StringUtils.isNotBlank(client.getClientSecret()) && client.getClientSecret().equals(clientSecret))
-            return true;
-        return isValidClientSecret(clientSecret);
+        return client != null && StringUtils.isNotBlank(client.getClientSecret()) && client.getClientSecret().equals(clientSecret);
     }
 
     public boolean isValidCode(String code) {

@@ -443,11 +443,11 @@ public class AuthorizationController {
                 return redirectUrl(back);
             }
         } catch (UnknownAccountException e) {
-            error = e.getMessage();
+            error = "账号或密码不正确";
         } catch (IncorrectCredentialsException e) {
             error = "账号或密码不正确";
         } catch (LockedAccountException e) {
-            error = "账号已被锁定,请联系管理员";
+            error = StringUtils.defaultIfBlank(e.getMessage(), "账号已被锁定,请联系管理员");
         } catch (AuthenticationException e) {
             error = "账户验证失败";
         }
@@ -640,12 +640,10 @@ public class AuthorizationController {
             password = tokenRequest.getPassword();
         } catch (Exception e) {
             log.debug("OAuthTokenRequest:{}", e.getMessage());
-            if (null == grantType) {
-                grantType = GrantType.CLIENT_CREDENTIALS.toString();
-            }
+            return tokenError(httpResponse, "请求参数无效", INVALID_REQUEST, SC_BAD_REQUEST);
         }
         if (StringUtils.isBlank(grantType))
-            grantType = GrantType.CLIENT_CREDENTIALS.toString();
+            return tokenError(httpResponse, "缺少授权类型", INVALID_REQUEST, SC_BAD_REQUEST);
         //校验客户端Id是否正确
         ClientDetailsEntity authClient = clientDetailsService.findByClientId(clientId);
         if (authClient == null) {
@@ -696,7 +694,13 @@ public class AuthorizationController {
         }
         //4.密码授权模式
         if (grantType.equals(GrantType.PASSWORD.toString())) {
-            sysUserService.login(username, password, false);
+            try {
+                sysUserService.login(username, password, false);
+            } catch (LockedAccountException e) {
+                return tokenError(httpResponse, StringUtils.defaultIfBlank(e.getMessage(), "尝试次数过多，请稍后再试"), INVALID_GRANT, SC_BAD_REQUEST);
+            } catch (AuthenticationException e) {
+                return tokenError(httpResponse, "账号或密码不正确", INVALID_GRANT, SC_BAD_REQUEST);
+            }
             boolean isLogin = ShiroUtils.isLogin();
             if (isLogin) {
                 SysUserEntity sysUserEntity = sysUserService.getByUsername(username);
