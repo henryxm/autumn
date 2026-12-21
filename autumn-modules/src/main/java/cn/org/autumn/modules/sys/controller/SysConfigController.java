@@ -103,12 +103,21 @@ public class SysConfigController extends SysAbstractController {
                 return R.error();
             String value = config.getParamValue();
             if (entity.getType().equals(json_type) && StringUtils.isNotBlank(entity.getOptions())) {
+                if (sysConfigService.readState(entity.getParamKey()) != SysConfigService.ConfigReadState.READABLE) {
+                    return R.error("配置当前不可读，已拒绝写入以免覆盖原值");
+                }
                 try {
                     Class<?> clazz = Class.forName(entity.getOptions());
                     Gson gson = GsonConfig.getGson();
-                    // 当前 JSON 必须走 getValue，保证字段加密后仍为明文
-                    String currentJson = sysConfigService.getValue(entity.getParamKey());
+                    // 当前 JSON 必须走明文可读 API，禁止用默认对象重建后写回
+                    String currentJson = sysConfigService.plainOrNull(entity.getParamKey());
+                    if (StringUtils.isBlank(currentJson)) {
+                        return R.error("配置当前不可读，已拒绝写入以免覆盖原值");
+                    }
                     Object o = gson.fromJson(currentJson, clazz);
+                    if (o == null) {
+                        return R.error("配置 JSON 无法解析，已拒绝写入以免覆盖原值");
+                    }
                     List<String> list = Arrays.asList(config.getFieldName().split("\\."));
                     if (!list.isEmpty()) {
                         sysConfigService.inject(list.listIterator(), clazz, null, o, null, null, value);
@@ -116,8 +125,12 @@ public class SysConfigController extends SysAbstractController {
                         entity.setParamValue(json);
                     }
                 } catch (ClassNotFoundException | IllegalAccessException e) {
+                    return R.error("配置字段更新失败");
                 }
             } else {
+                if (sysConfigService.readState(entity.getParamKey()) == SysConfigService.ConfigReadState.UNREADABLE) {
+                    return R.error("配置当前不可读，已拒绝写入以免覆盖原值");
+                }
                 entity.setParamValue(value);
             }
             config = entity;

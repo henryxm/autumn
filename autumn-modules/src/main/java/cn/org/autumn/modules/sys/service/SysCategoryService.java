@@ -177,9 +177,14 @@ public class SysCategoryService extends ModuleService<SysCategoryDao, SysCategor
         try {
             if (sysConfigEntity.getType().equals(InputType.JsonType.getValue()) && StringUtils.isNotBlank(sysConfigEntity.getOptions())) {
                 Class<?> clazz = Class.forName(sysConfigEntity.getOptions());
-                 // 取值必须走 getValue，保证字段加密后仍为明文 JSON
-                String json = sysConfigService.getValue(sysConfigEntity.getParamKey());
+                String json = sysConfigService.plainOrNull(sysConfigEntity.getParamKey());
+                if (StringUtils.isBlank(json)) {
+                    return null;
+                }
                 Object o = GsonConfig.getGson().fromJson(json, clazz);
+                if (o == null) {
+                    return null;
+                }
                 return reverse(clazz, "", o, language);
             }
         } catch (ClassNotFoundException e) {

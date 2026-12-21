@@ -578,13 +578,19 @@ public class LanguageService extends LanguageServiceGen implements LoadFactory.L
     public List<LanguageMetadata> getLanguageMetadata() {
         List<LanguageMetadata> languageMetadataList = sysConfigService.getConfigObjectList(MULTIPLE_LANGUAGE_CONFIG_KEY, LanguageMetadata.class);
         if (null == languageMetadataList) {
-            boolean hasKey = sysConfigService.hasKey(MULTIPLE_LANGUAGE_CONFIG_KEY);
-            if (hasKey) {
-                sysConfigService.updateValueByKey(MULTIPLE_LANGUAGE_CONFIG_KEY, getLanguageMetadataJson());
-            } else {
+            SysConfigService.ConfigReadState state = sysConfigService.readState(MULTIPLE_LANGUAGE_CONFIG_KEY);
+            if (state == SysConfigService.ConfigReadState.MISSING) {
                 sysConfigService.put(getConfigItems());
+                languageMetadataList = sysConfigService.getConfigObjectList(MULTIPLE_LANGUAGE_CONFIG_KEY, LanguageMetadata.class);
+            } else if (state == SysConfigService.ConfigReadState.UNREADABLE) {
+                log.warn("Language metadata unreadable, skip rewrite key={}", MULTIPLE_LANGUAGE_CONFIG_KEY);
+            } else {
+                // 可读但解析失败：禁止用内置列表覆盖
+                log.warn("Language metadata parse failed, skip rewrite key={}", MULTIPLE_LANGUAGE_CONFIG_KEY);
             }
-            languageMetadataList = sysConfigService.getConfigObjectList(MULTIPLE_LANGUAGE_CONFIG_KEY, LanguageMetadata.class);
+        }
+        if (null == languageMetadataList) {
+            languageMetadataList = LanguageEntity.getLanguageMetadata();
         }
         return languageMetadataList;
     }

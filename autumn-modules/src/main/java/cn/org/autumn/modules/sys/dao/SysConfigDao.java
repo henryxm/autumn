@@ -28,4 +28,17 @@ public interface SysConfigDao extends BaseMapper<SysConfigEntity> {
     @UpdateProvider(type = SysConfigDaoSql.class, method = "updateValueByKey")
     int updateValueByKey(@Param("paramKey") String paramKey, @Param("paramValue") String paramValue);
 
+    /**
+     * 按 key 更新元数据，不修改 param_value。
+     */
+    @UpdateProvider(type = SysConfigDaoSql.class, method = "updateMetadataByKey")
+    int updateMetadataByKey(@Param("paramKey") String paramKey,
+                            @Param("remark") String remark,
+                            @Param("category") String category,
+                            @Param("type") String type,
+                            @Param("options") String options,
+                            @Param("readonly") boolean readonly,
+                            @Param("name") String name,
+                            @Param("description") String description);
+
 }

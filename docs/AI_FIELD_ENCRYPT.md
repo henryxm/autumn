@@ -271,6 +271,7 @@ IDEA「没配 yml key 却能加解密」= Redis/env 已有历史密钥。**推�
 4. 启动 `@PostConstruct` / `@Bean` 若必须读 JSON SysConfig：确保节点 yml 带 key，或依赖框架早期 Redis 加载；不要假设「无 key 也能解密」。
 5. 多节点：**同一** `crypto.field.key`；先迁密文再开写开关（§1.3）。
 6. 遇到回落默认：先看 warn 表处理，再核对业务是否依赖了非默认的 `SECURITY_*` / 其它 JSON 配置。
+7. **`getValue==null` 不等于键不存在。** 自动种子、启动补全、校验写回、读失败后的整份回写，必须先看 `readState` / `canSeed`：仅 `MISSING` 可插入默认值；`UNREADABLE`（schema 未就绪、解密失败、查询失败、JSON 解析失败）禁止覆盖 `paramValue`。空字符串是合法明文，属于 `READABLE`。写回前取对象用 `jsonPlainOrNull` / `plainOrNull`，不要把 `getConfigObject` 的默认实例落库。`put` 更新已有行只改元数据，不改 `param_value`。
 
 ---
 

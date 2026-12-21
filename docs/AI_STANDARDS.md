@@ -455,7 +455,8 @@ public class DemoEntity { ... }
 
 1. 对应 Service **必须**继承 **`EncryptModuleService`**（不可仅 `ModuleService`）。  
 2. **`searchable = true`** 时必须手写配套 **hash 列**（框架**不会**自动 DDL）；调用与缓存按专篇 §7。  
-3. **禁止**对加密字段使用会绕过加解密链路的 **`lambdaUpdate` 直写**等路径。
+3. **禁止**对加密字段使用会绕过加解密链路的 **`lambdaUpdate` 直写**等路径。  
+4. **`sys_config` 自动写回**：`getValue==null` 只表示当前读不到明文。须用 `readState`/`canSeed` 区分 `MISSING` 与 `UNREADABLE`；键已存在但不可读时禁止把默认对象写回。详见 **`docs/AI_FIELD_ENCRYPT.md` §3.2**。
 
 ## 11. 生成层边界与业务落点
 

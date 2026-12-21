@@ -700,7 +700,13 @@ public class SysConfigService extends EncryptModuleService<SysConfigDao, SysConf
                 if (update) {
                     entity.setName(configName(entity.getParamKey()));
                     entity.setDescription(configDescription(entity.getParamKey()));
-                    updateById(entity);
+                    // 只改元数据，禁止把 afterRead 失败残留的 ENC$ 整行写回
+                    baseMapper.updateMetadataByKey(entity.getParamKey(), entity.getRemark(), entity.getCategory(),
+                            entity.getType(), entity.getOptions(), entity.isReadonly(), entity.getName(), entity.getDescription());
+                    if (sysConfigRedis != null) {
+                        sysConfigRedis.delete(entity.getParamKey());
+                    }
+                    invalidateLocalCache(entity.getParamKey());
                 }
                 langEntity = entity;
             }
@@ -1414,6 +1420,99 @@ public class SysConfigService extends EncryptModuleService<SysConfigDao, SysConf
         return hasKey(key);
     }
 
+    /**
+     * 配置读状态。自动种子/补全/校验写回必须先看此状态：
+     * {@link ConfigReadState#MISSING} 才允许插入默认值；
+     * {@link ConfigReadState#UNREADABLE} 禁止覆盖 {@code paramValue}。
+     * 空字符串是合法明文，属于 {@link ConfigReadState#READABLE}。
+     */
+    public enum ConfigReadState {
+        MISSING,
+        UNREADABLE,
+        READABLE
+    }
+
+    /**
+     * 区分键缺失与暂时读不到明文。schema 未就绪、查询失败、解密失败均视为不可读，
+     * 避免把启动竞态当成首次安装。
+     */
+    public ConfigReadState readState(String key) {
+        if (StringUtils.isBlank(key) || !isSchemaReady()) {
+            return ConfigReadState.UNREADABLE;
+        }
+        boolean exists;
+        try {
+            exists = hasKey(key);
+        } catch (Exception e) {
+            log.warn("SysConfig readState hasKey failed key={} msg={}", key, e.getMessage());
+            return ConfigReadState.UNREADABLE;
+        }
+        if (!exists) {
+            // hasKey 在缺表时也返回 false；再确认一次表可用，避免把缺表当成缺失
+            try {
+                baseMapper.hasKey(key);
+                noteSchemaUsable();
+            } catch (Exception e) {
+                if (isMissingRelation(e)) {
+                    return ConfigReadState.UNREADABLE;
+                }
+                log.warn("SysConfig readState probe failed key={} msg={}", key, e.getMessage());
+                return ConfigReadState.UNREADABLE;
+            }
+            return ConfigReadState.MISSING;
+        }
+        String plain = getValue(key);
+        if (plain == null) {
+            return ConfigReadState.UNREADABLE;
+        }
+        return ConfigReadState.READABLE;
+    }
+
+    /** 仅 {@link ConfigReadState#MISSING} 为 true，允许插入默认值。 */
+    public boolean canSeed(String key) {
+        return readState(key) == ConfigReadState.MISSING;
+    }
+
+    /** 仅可读时返回明文（含空串）；缺失或不可读返回 null。 */
+    public String plainOrNull(String key) {
+        if (readState(key) != ConfigReadState.READABLE) {
+            return null;
+        }
+        return getValue(key);
+    }
+
+    /**
+     * 仅明文 JSON 解析成功时返回对象；缺失、不可读或解析失败返回 null，不 new 默认对象。
+     * 返回对象勿原地 mutate。
+     */
+    public <T> T jsonPlainOrNull(String key, Class<T> type) {
+        if (StringUtils.isBlank(key) || type == null) {
+            return null;
+        }
+        if (readState(key) != ConfigReadState.READABLE) {
+            return null;
+        }
+        String value = getValue(key);
+        if (StringUtils.isBlank(value)) {
+            return null;
+        }
+        return parseObjectStrict(key, type, value);
+    }
+
+    private <T> T parseObjectStrict(String key, Class<T> type, String value) {
+        String encPrefix = encrypt != null && StringUtils.isNotBlank(encrypt.getPrefix()) ? encrypt.getPrefix() : "ENC$v1$";
+        if (value.startsWith(encPrefix)) {
+            log.warn("SysConfig jsonPlainOrNull skipped cipher key={}", key);
+            return null;
+        }
+        try {
+            return GsonConfig.getGson().fromJson(value, type);
+        } catch (Exception e) {
+            log.warn("SysConfig jsonPlainOrNull parse failed key={} preview={} msg={}", key, StringUtils.abbreviate(value, 48), e.getMessage());
+            return null;
+        }
+    }
+
     public String getDefaultDepartKey() {
         return getValue(USER_DEFAULT_DEPART_KEY);
     }
@@ -1951,8 +2050,8 @@ public class SysConfigService extends EncryptModuleService<SysConfigDao, SysConf
                 for (String fix : fixes) {
                     log.debug("[Config validation] {}", fix);
                 }
-                if (isUnresolvedCipherAtRest(key)) {
-                    log.warn("SysConfig 校验修正跳过写回（库值为未解密密文） key={}", key);
+                if (readState(key) != ConfigReadState.READABLE || isUnresolvedCipherAtRest(key) || jsonPlainOrNull(key, clazz) == null) {
+                    log.warn("SysConfig validation write skipped (value unreadable, cipher at rest, or parse failed) key={}", key);
                 } else {
                     String newValue = GsonConfig.getGson().toJson(config);
                     updateValueByKey(key, newValue);
@@ -2305,8 +2404,22 @@ public class SysConfigService extends EncryptModuleService<SysConfigDao, SysConf
     }
 
     public LoadingTheme getLoadingTheme() {
-        LoadingTheme theme = getConfigObject(LOADING_THEME, LoadingTheme.class);
+        ConfigReadState state = readState(LOADING_THEME);
+        if (state == ConfigReadState.UNREADABLE) {
+            LoadingTheme fallback = new LoadingTheme();
+            fallback.normalize();
+            return fallback;
+        }
+        LoadingTheme theme = state == ConfigReadState.READABLE
+                ? jsonPlainOrNull(LOADING_THEME, LoadingTheme.class)
+                : null;
         if (theme == null) {
+            if (state == ConfigReadState.READABLE && StringUtils.isNotBlank(getValue(LOADING_THEME))) {
+                // 明文在但 JSON 坏了：只内存降级，禁止用默认主题覆盖
+                theme = new LoadingTheme();
+                theme.normalize();
+                return theme;
+            }
             theme = new LoadingTheme();
         }
         theme.normalize();
@@ -2316,7 +2429,11 @@ public class SysConfigService extends EncryptModuleService<SysConfigDao, SysConf
         if (!CrudGuard.writable()) {
             return theme;
         }
-        if (StringUtils.isBlank(current) || !Objects.equals(current, normalized)) {
+        if (state == ConfigReadState.MISSING) {
+            put(new String[][]{{LOADING_THEME, normalized, "1", "加载页主题配置（品牌、主色、图标）", loadingConfig, json_type, LoadingTheme.class.getName()}});
+            return theme;
+        }
+        if (state == ConfigReadState.READABLE && (StringUtils.isBlank(current) || !Objects.equals(current, normalized))) {
             updateValueByKey(LOADING_THEME, normalized);
         }
         return theme;
