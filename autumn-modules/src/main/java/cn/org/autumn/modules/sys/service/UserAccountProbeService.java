@@ -48,6 +48,12 @@ public class UserAccountProbeService implements UserAccountProbe {
         if (archived != null && archived.getStatus() == -1) {
             return UserAccountState.CANCELLED;
         }
+        if (archived != null && archived.getStatus() >= 1) {
+            return UserAccountState.ACTIVE;
+        }
+        if (archived != null && archived.getStatus() == 0) {
+            return UserAccountState.DISABLED;
+        }
         RobotEntity robot = robotService.getCache(id);
         if (robot != null && robot.isActive()) {
             return UserAccountState.ROBOT_ACTIVE;

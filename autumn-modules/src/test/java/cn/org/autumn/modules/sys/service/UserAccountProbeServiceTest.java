@@ -50,6 +50,15 @@ public class UserAccountProbeServiceTest {
     }
 
     @Test
+    public void restoredUserWhenCacheMiss() {
+        when(sysUserService.getCache("u1")).thenReturn(null);
+        SysUserEntity restored = new SysUserEntity();
+        restored.setStatus(1);
+        when(sysUserDao.getForDelete("u1")).thenReturn(restored);
+        assertEquals(UserAccountState.ACTIVE, probeService.resolve("u1"));
+    }
+
+    @Test
     public void cancelledUser() {
         when(sysUserService.getCache("u1")).thenReturn(null);
         SysUserEntity archived = new SysUserEntity();

@@ -754,6 +754,13 @@ public class SysUserService extends ServiceImpl<SysUserDao, SysUserEntity> imple
         sync();
     }
 
+    /** 含已注销（{@code status=-1}）行，供账号恢复使用。 */
+    public SysUserEntity getByUuidIncludeCancelled(String uuid) {
+        if (StringUtils.isBlank(uuid))
+            return null;
+        return baseMapper.getForDelete(uuid.trim());
+    }
+
     public SysUserEntity getByUuid(String uuid) {
         SysUserEntity sysUserEntity = baseMapper.getByUuid(uuid);
         if (null == sysUserEntity && null != userHandlers && !userHandlers.isEmpty()) {
