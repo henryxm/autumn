@@ -483,7 +483,7 @@
 | 管理员引导口令 | `AdminBootstrapPasswordSupport`、`AdminBootstrapService`、`SecurityAuthConfig.adminBootstrapPending`、`AdminBootstrapController`、管理端 `index.html` 横幅 |
 | API Token 哈希 | `UserTokenService` |
 | RememberMe 钥 | `RememberMeCipherKeySupport`、`ShiroConfig`、`RedisKeys#getRememberMeCipherKey` |
-| hint-only | `UserContextService#resolve` |
+| hint-only | `UserContextService#resolve`、minclouds `UserInfoResolver` |
 | DataFilter | `DataFilterAspect` |
 | sidx | `WrapperColumns#orderByColumnExpression` |
 | CORS | `SessionFiter`、`CorsOriginSupport` |

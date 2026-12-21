@@ -105,7 +105,7 @@ Headers (Authorization / Token / …)
 ## 5. 完整性约定（实现已保证）
 
 1. **Session + Authorization 并存**（常见：SpmFilter 用 token 建会话）→ 同源则补齐 `accessKey`，source 提升为 `OAUTH_TOKEN`。  
-2. **hint + token** → 身份仍按 hint（历史语义）；token 同用户则精化 source / accessKey。  
+2. **hint + token** → 身份以 Token 为准；hint 必须与 Token 用户一致，否则拒绝。无 Token 的 hint-only 默认关闭（`SECURITY_AUTH_CONFIG.allowUserUuidHint`）。  
 3. **OAuth 只查一次** TokenStore（`OAuthTokenInfo`）。  
 4. **他人 token 的 clientId** 不会写入当前用户上下文。  
 5. **参数顺序**：`AuthContext` 放在身份参数**之后**。
