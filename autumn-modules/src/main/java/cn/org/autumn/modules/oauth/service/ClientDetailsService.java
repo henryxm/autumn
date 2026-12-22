@@ -228,7 +228,7 @@ public class ClientDetailsService extends ModuleService<ClientDetailsDao, Client
     }
 
     /**
-     * 遗留 client_credentials：优先校验当前 clientId 的 secret，其次全局 secret 表（历史行为）。
+     * 校验 client_secret 必须属于当前 clientId。
      */
     public boolean acceptsClientSecret(String clientId, String clientSecret) {
         if (StringUtils.isBlank(clientSecret))

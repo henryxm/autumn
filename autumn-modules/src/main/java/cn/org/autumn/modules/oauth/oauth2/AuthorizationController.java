@@ -58,6 +58,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.tags.Tags;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import cn.org.autumn.modules.oauth.oauth2.support.OAuthLegacyTokenSupport;
 import cn.org.autumn.modules.oauth.oauth2.support.SecureRandomValueGenerator;
 import org.apache.oltu.oauth2.as.issuer.OAuthIssuerImpl;
 import cn.org.autumn.modules.oauth.util.JakartaToJavaxRequestAdapter;
@@ -640,10 +641,8 @@ public class AuthorizationController {
             password = tokenRequest.getPassword();
         } catch (Exception e) {
             log.debug("OAuthTokenRequest:{}", e.getMessage());
-            return tokenError(httpResponse, "请求参数无效", INVALID_REQUEST, SC_BAD_REQUEST);
         }
-        if (StringUtils.isBlank(grantType))
-            return tokenError(httpResponse, "缺少授权类型", INVALID_REQUEST, SC_BAD_REQUEST);
+        grantType = OAuthLegacyTokenSupport.resolveGrantType(grantType);
         //校验客户端Id是否正确
         ClientDetailsEntity authClient = clientDetailsService.findByClientId(clientId);
         if (authClient == null) {
